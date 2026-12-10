@@ -7,6 +7,9 @@ workflows:
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'voidzero-dev/setup-vp@v1.22.0'
+    '.github/workflows/devcontainer.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'voidzero-dev/setup-vp@v1.22.0'
     '.github/workflows/lockfile.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/pages.yml':
