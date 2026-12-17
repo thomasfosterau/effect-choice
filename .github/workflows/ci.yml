@@ -15,8 +15,8 @@ concurrency:
 permissions: {}
 
 jobs:
-  ci:
-    name: ci (node ${{ matrix.node }})
+  node:
+    name: node ${{ matrix.node }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -26,17 +26,17 @@ jobs:
       matrix:
         node: [lts, latest]
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: voidzero-dev/setup-vp@v1.23.0
+      - uses: voidzero-dev/setup-vp@3496cbd4e491436c9ab28d631857a07692cf5a74 # v1.23.0
         with:
           version-file: pnpm-workspace.yaml
           node-version: ${{ matrix.node }}
           cache: true
           run-install: true
       - name: Restore the Vite+ task cache
-        uses: actions/cache@v6.1.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.vite/task-cache
           key: vp-task-v1-${{ runner.os }}-node-${{ matrix.node }}-${{ github.sha }}
@@ -44,3 +44,24 @@ jobs:
             vp-task-v1-${{ runner.os }}-node-${{ matrix.node }}-
       # Format, lint and type checks don't depend on Node: the latest leg runs only ci:node.
       - run: vp run ${{ matrix.node == 'lts' && 'ci' || 'ci:node' }}
+
+  # The one check rulesets require: it fails when any job it needs failed or
+  # was cancelled, so adding a job never means editing a ruleset.
+  ci:
+    name: ci
+    if: ${{ always() }}
+    needs: [node]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            if [ "$result" != success ] && [ "$result" != skipped ]; then
+              echo "A required job ended with: $result"
+              exit 1
+            fi
+          done
