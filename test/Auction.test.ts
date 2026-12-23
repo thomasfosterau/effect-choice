@@ -90,6 +90,14 @@ describe("run", () => {
         Effect.provideService(TieBreak.TieBreak, TieBreak.first),
       );
       expect(allocated(first)).toEqual([100, 100, 0]);
+      const refused = yield* Auction.run({ supply: 200, unit: 100 }, tied).pipe(
+        Effect.provideService(TieBreak.TieBreak, TieBreak.refuse),
+        Effect.flip,
+      );
+      expect(refused).toMatchObject({
+        context: { _tag: "ProRataRounding", price: 4 },
+        tied: Arr.map(tied, (tiedBid, index) => ({ index, bid: tiedBid })),
+      });
       // Exact shares of 1.125, 0.75, 0.75 and 0.375 units: A's one unit,
       // then the two left over to B and C, the largest remainders.
       const uneven = yield* Auction.run({ supply: 300, unit: 100 }, [
@@ -132,6 +140,47 @@ describe("run", () => {
       expect(minimum._tag).toBe("InvalidBid");
     }),
   );
+
+  it.effect(
+    "rejects a reserve that is not a number and a minimum bid that is not whole units",
+    () =>
+      Effect.gen(function* () {
+        const sale = { supply: 10, unit: 5 };
+        const settings: ReadonlyArray<Auction.Auction> = [
+          { ...sale, reserve: NaN },
+          { ...sale, minimumBid: -5 },
+          { ...sale, minimumBid: 0 },
+          { ...sale, minimumBid: 7 },
+          { ...sale, minimumBid: NaN },
+        ];
+        const reasons = yield* Effect.forEach(
+          settings,
+          (auction) => reasonOf(Auction.run(auction, [bid(A, -5, 1)])),
+          { concurrency: 1 },
+        );
+        expect(reasons).toEqual([
+          { _tag: "InvalidReserve", reserve: NaN },
+          { _tag: "InvalidMinimumBid", minimumBid: -5, unit: 5 },
+          { _tag: "InvalidMinimumBid", minimumBid: 0, unit: 5 },
+          { _tag: "InvalidMinimumBid", minimumBid: 7, unit: 5 },
+          { _tag: "InvalidMinimumBid", minimumBid: NaN, unit: 5 },
+        ]);
+      }),
+  );
+
+  it.effect("fills lots in the order drawn, the last one partly", () =>
+    Effect.gen(function* () {
+      const lastFirst: TieBreak.Rule = {
+        choose: (tied) => Effect.succeed(Arr.lastNonEmpty(tied)),
+      };
+      const result = yield* Auction.run({ supply: 4, rationing: "ByLot" }, [
+        bid(A, 2, 5),
+        bid(B, 3, 5),
+        bid(C, 3, 5),
+      ]).pipe(Effect.provideService(TieBreak.TieBreak, lastFirst));
+      expect(allocated(result)).toEqual([0, 1, 3]);
+    }),
+  );
 });
 
 describe("run at scale", () => {
@@ -160,6 +209,23 @@ describe("run at scale", () => {
       expect(result.allocated).toBe(n + 1);
       expect(result.allocations[0]?.allocated).toBe(2);
       expect(result.allocations[1]?.allocated).toBe(1);
+    }),
+  );
+
+  it.effect("draws half of 200,000 bids at one price by lot", () =>
+    Effect.gen(function* () {
+      const results = yield* Effect.forEach(
+        ["ProRata", "ByLot"] as const,
+        (rationing) =>
+          Auction.run(
+            { supply: n / 2, rationing },
+            Arr.makeBy(n, () => bid(A, 1, 5)),
+          ),
+        { concurrency: 1 },
+      );
+      Arr.forEach(results, (result) => {
+        expect(Arr.filter(allocated(result), (quantity) => quantity === 1)).toHaveLength(n / 2);
+      });
     }),
   );
 });
@@ -355,6 +421,8 @@ describe("errors", () => {
     const auctions: ReadonlyArray<Auction.InvalidAuctionReason> = [
       { _tag: "InvalidUnit", unit: 0 },
       { _tag: "InvalidSupply", supply: 7, unit: 5 },
+      { _tag: "InvalidReserve", reserve: NaN },
+      { _tag: "InvalidMinimumBid", minimumBid: 7, unit: 5 },
       { _tag: "InvalidStart", start: NaN },
       { _tag: "InvalidStep", step: 0 },
       { _tag: "InvalidFloor", floor: 60, start: 50 },
@@ -363,6 +431,8 @@ describe("errors", () => {
     expect(Arr.map(auctions, (reason) => new Auction.InvalidAuction({ reason }).message)).toEqual([
       "the unit must be positive, not 0",
       "the supply must be a positive whole number of units of 5, not 7",
+      "the reserve must be a number, not NaN",
+      "the minimum bid must be a positive whole number of units of 5, not 7",
       "the opening price must be finite, not NaN",
       "the step must be positive and move the price, not 0",
       "the floor must be finite and at most the opening price 50, not 60",

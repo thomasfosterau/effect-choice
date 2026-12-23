@@ -3,6 +3,7 @@ import * as Arr from "effect/Array";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Random from "effect/Random";
+import * as R from "effect/Record";
 import { describe, expect } from "vite-plus/test";
 import { TieBreak } from "../src/index.ts";
 
@@ -98,5 +99,68 @@ describe("choose", () => {
       expect(refused).toMatchObject({ context, tied: ["a", "b"] });
       expect(refused.message).toBe("2 tied: a test tie");
     }),
+  );
+});
+
+describe("draw", () => {
+  const people = ["a", "b", "c", "d"];
+  const { choose } = TieBreak.first;
+
+  it.effect("asks no rule when everything fits, one is left or nothing is", () =>
+    Effect.gen(function* () {
+      const drawn = yield* Effect.all(
+        [
+          TieBreak.draw(people, { amount: 4, context }),
+          TieBreak.draw(["a"], { amount: 1, context, size: () => 3 }),
+          TieBreak.draw(people, { amount: 0, context }),
+        ],
+        { concurrency: 1 },
+      );
+      expect(drawn).toEqual([people, ["a"], []]);
+    }).pipe(Effect.provideService(TieBreak.TieBreak, TieBreak.refuse)),
+  );
+
+  it.effect("stops once the amount is used up, with or without an order", () =>
+    Effect.gen(function* () {
+      const sizes = TieBreak.draw([3, 1, 2, 5], { amount: 5, context, size: (n) => n });
+      const drawn = yield* Effect.forEach(
+        [TieBreak.first, { choose }],
+        (rule) => Effect.provideService(sizes, TieBreak.TieBreak, rule),
+        { concurrency: 1 },
+      );
+      expect(drawn).toEqual([
+        [3, 1, 2],
+        [3, 1, 2],
+      ]);
+    }),
+  );
+
+  it.effect("refuses with every tied value", () =>
+    Effect.gen(function* () {
+      const refused = yield* TieBreak.draw(people, { amount: 2, context }).pipe(
+        Effect.provideService(TieBreak.TieBreak, TieBreak.refuse),
+        Effect.flip,
+      );
+      expect(refused).toMatchObject({ context, tied: people });
+    }),
+  );
+
+  it.effect("draws every pair about equally often by lot", () =>
+    Effect.gen(function* () {
+      const pairs = yield* Effect.forEach(
+        Arr.range(1, 6000),
+        () => TieBreak.draw(people, { amount: 2, context }),
+        { concurrency: 1 },
+      );
+      const counts = Arr.map(
+        R.values(Arr.groupBy(pairs, (pair) => pair.join(""))),
+        (group) => group.length,
+      );
+      // Twelve ordered pairs, 500 each on average with a standard deviation of 21.
+      expect(counts).toHaveLength(12);
+      Arr.forEach(counts, (count) => {
+        expect(Math.abs(count - 500)).toBeLessThan(150);
+      });
+    }).pipe(Effect.provideService(TieBreak.TieBreak, TieBreak.seededLot), Random.withSeed(1)),
   );
 });

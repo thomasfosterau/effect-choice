@@ -13,6 +13,8 @@ A tie that a mechanism's own rules can't settle goes to the `TieBreak` rule in c
 | `first`     | Taking the first in the order the mechanism found them.                                                                                  |
 | `refuse`    | Failing with `TieUnresolved`, whose `context` says what the tie is about and whose `tied` lists what is tied.                            |
 
+A rule of your own needs only `choose`, which picks one of the tied values. Give it an `order` as well, which puts them all in order at once, if it has to draw many from a very large tie. A mechanism of your own settles a tie with `TieBreak.choose`, or `TieBreak.draw` to take several.
+
 Every `Invalid*` error has a tagged `reason`, so `Effect.catchReason("InvalidElection", "InvalidSeats", …)` handles one kind of mistake, and a `message` that puts it in words.
 
 ## Elections (`Vote`)
@@ -52,7 +54,7 @@ Each bid is a quantity at a price. The supply goes to the best bids first.
 | `reserve`            | Bids worse than it are rejected.                                                                                                                                                                                  |
 | `rationing`          | At the marginal price, `"ProRata"` (the default) in whole units, with units left by rounding going to the largest remainders; or `"ByLot"`, whole bids in an order the `TieBreak` rule draws.                     |
 | `pricing`            | `payAsBid` (the default; discriminatory), `uniform` (the marginal accepted price), `firstRejected` (the best price rejected for want of supply, else the reserve: with one unit, a Vickrey auction), or your own. |
-| `unit`, `minimumBid` | Quantities are whole multiples of the unit, and at least the minimum.                                                                                                                                             |
+| `unit`, `minimumBid` | Quantities are whole multiples of the unit, and at least the minimum, itself a positive whole number of units.                                                                                                    |
 | Reported             | Each bid's allocation and price, the marginal price, the share allocated at the margin, the weighted average price and the coverage ratio.                                                                        |
 
 ### Clock auctions (`dutch`, `english`)

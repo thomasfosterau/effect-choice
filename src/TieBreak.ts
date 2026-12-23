@@ -13,7 +13,7 @@
  *
  * @since 0.1.0
  */
-import type * as Arr from "effect/Array";
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as WebCrypto from "effect/crypto/WebCrypto";
@@ -134,6 +134,17 @@ export interface Rule {
     tied: Arr.NonEmptyReadonlyArray<A>,
     context: TieContext,
   ) => Effect.Effect<A, TieUnresolved>;
+  /**
+   * Puts the tied values in the order they are to be taken: all of them, each
+   * once, as repeated calls of `choose` would. Leave it out and {@link draw}
+   * calls `choose` for each value it needs, which takes quadratic time over a
+   * very large tie. A rule made by spreading another and replacing its
+   * `choose` must replace or drop its `order` too.
+   */
+  readonly order?: <A>(
+    tied: Arr.NonEmptyReadonlyArray<A>,
+    context: TieContext,
+  ) => Effect.Effect<ReadonlyArray<A>, TieUnresolved>;
 }
 
 /** The `SecureRandom` service if one is provided, and otherwise one that draws from `WebCrypto`. */
@@ -162,6 +173,7 @@ export const lot: Rule = {
       Effect.flatMap((random) => random.intBetween(0, tied.length, { halfOpen: true })),
       Effect.map((index) => tied[index] ?? tied[0]),
     ),
+  order: (tied) => Effect.flatMap(secureRandom, (random) => random.shuffle(tied)),
 };
 
 /**
@@ -174,6 +186,7 @@ export const lot: Rule = {
  */
 export const seededLot: Rule = {
   choose: (tied) => Random.choice(tied),
+  order: (tied) => Random.shuffle(tied),
 };
 
 /**
@@ -184,6 +197,7 @@ export const seededLot: Rule = {
  */
 export const first: Rule = {
   choose: (tied) => Effect.succeed(tied[0]),
+  order: (tied) => Effect.succeed(tied),
 };
 
 /**
@@ -228,3 +242,71 @@ export const choose = <A>(
   tied.length === 1
     ? Effect.succeed(tied[0])
     : Effect.flatMap(TieBreak, (rule) => rule.choose(tied, context));
+
+/**
+ * Takes tied values, in the order the active {@link TieBreak} draws them,
+ * until their sizes add up to `amount`; the last one taken may overshoot it.
+ * The rule is not asked when every value fits, when there is only one, or when
+ * `amount` is not positive.
+ *
+ * @example
+ * ```ts
+ * import { TieBreak } from "@thomasfosterau/effect-choice";
+ *
+ * // Two of three people, by lot.
+ * const winners = TieBreak.draw(["ada", "bea", "cal"], {
+ *   amount: 2,
+ *   context: { _tag: "Other", description: "door prizes" },
+ * });
+ * ```
+ *
+ * @since 0.1.0
+ */
+export const draw = <A>(
+  tied: ReadonlyArray<A>,
+  options: {
+    /** How much there is to go round. */
+    readonly amount: number;
+    /** What the tie is about. */
+    readonly context: TieContext;
+    /** How much of the amount a value takes up. Defaults to `1` each. */
+    readonly size?: (value: A) => number;
+  },
+): Effect.Effect<ReadonlyArray<A>, TieUnresolved> => {
+  const { amount, context, size = () => 1 } = options;
+  if (amount <= 0 || !Arr.isReadonlyArrayNonEmpty(tied)) {
+    return Effect.succeed([]);
+  }
+  if (tied.length === 1 || Arr.reduce(tied, 0, (sum, value) => sum + size(value)) <= amount) {
+    return Effect.succeed(tied);
+  }
+  const untilFilled = (ordered: ReadonlyArray<A>) => {
+    const [, left] = Arr.mapAccum(ordered, amount, (before, value) => [
+      before - size(value),
+      before,
+    ]);
+    return Arr.map(
+      Arr.takeWhile(Arr.zip(ordered, left), ([, before]) => before > 0),
+      ([value]) => value,
+    );
+  };
+  const oneByOne = (
+    pool: ReadonlyArray<A>,
+    left: number,
+    drawn: ReadonlyArray<A>,
+  ): Effect.Effect<ReadonlyArray<A>, TieUnresolved> =>
+    left <= 0 || !Arr.isReadonlyArrayNonEmpty(pool)
+      ? Effect.succeed(drawn)
+      : Effect.flatMap(choose(pool, context), (chosen) =>
+          oneByOne(
+            Arr.remove(pool, pool.indexOf(chosen)),
+            left - size(chosen),
+            Arr.append(drawn, chosen),
+          ),
+        );
+  return Effect.flatMap(TieBreak, (rule) =>
+    rule.order === undefined
+      ? oneByOne(tied, amount, [])
+      : Effect.map(rule.order(tied, context), untilFilled),
+  );
+};

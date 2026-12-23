@@ -16,5 +16,5 @@ Correct results on inputs that used to give a wrong answer, crash or hang; error
 **Fixes and additions:**
 
 - A tie for the last vacancy among candidates at quota goes to the tie rule instead of ballot-paper order, and `hareQuota` is at least 1.
-- `Auction.run` no longer dies on very large tenders. Clearing many price levels, scoring ballots and validating them no longer take quadratic time; drawing many lots within one price level still does.
+- `Auction.run` no longer dies on very large tenders. Clearing many price levels, scoring ballots and validating them no longer take quadratic time.
 - `Draft.Pick` and `Draft.Claim` take their kinds as a type parameter, and `linear` and `snake` document how they round `rounds`.
