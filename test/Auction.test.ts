@@ -5,7 +5,9 @@ import * as Option from "effect/Option";
 import { describe, expect } from "vite-plus/test";
 import { Auction, Choice, TieBreak } from "../src/index.ts";
 
-const [A, B, C] = Arr.map(["A", "B", "C"], Choice.ActorId);
+const A = Choice.ActorId("A");
+const B = Choice.ActorId("B");
+const C = Choice.ActorId("C");
 const bid = (bidder: Choice.ActorId, quantity: number, price: number): Auction.Bid => ({
   bidder,
   quantity,
@@ -114,15 +116,50 @@ describe("run", () => {
   it.effect("rejects auctions and bids that break the rules", () =>
     Effect.gen(function* () {
       const supply = yield* Effect.flip(Auction.run({ supply: 0 }, []));
-      expect(supply._tag).toBe("InvalidAuction");
+      expect(supply).toMatchObject({ reason: { _tag: "InvalidSupply", supply: 0, unit: 1 } });
+      const noUnit = yield* Effect.flip(Auction.run({ supply: 1, unit: 0 }, []));
+      expect(noUnit).toMatchObject({ reason: { _tag: "InvalidUnit", unit: 0 } });
       const unit = yield* Effect.flip(Auction.run({ supply: 10, unit: 5 }, [bid(A, 7, 1)]));
-      expect(unit).toMatchObject({ _tag: "InvalidBid", index: 0 });
+      expect(unit).toMatchObject({
+        index: 0,
+        reason: { _tag: "InvalidQuantity", quantity: 7, unit: 5, minimum: 5 },
+      });
       const price = yield* Effect.flip(Auction.run({ supply: 10 }, [bid(A, 1, 1), bid(B, 1, NaN)]));
-      expect(price).toMatchObject({ _tag: "InvalidBid", index: 1 });
+      expect(price).toMatchObject({ index: 1, reason: { _tag: "InvalidPrice", price: NaN } });
       const minimum = yield* Effect.flip(
         Auction.run({ supply: 10, minimumBid: 2 }, [bid(A, 1, 1)]),
       );
       expect(minimum._tag).toBe("InvalidBid");
+    }),
+  );
+});
+
+describe("run at scale", () => {
+  // More bids than a call takes arguments.
+  const n = 200_000;
+
+  it.effect("clears a tender of 200,000 bids at distinct prices", () =>
+    Effect.gen(function* () {
+      const result = yield* Auction.run(
+        { supply: n - 1, pricing: Auction.firstRejected },
+        Arr.makeBy(n, (i) => bid(A, 1, i)),
+      );
+      expect(result.allocated).toBe(n - 1);
+      expect(result.marginalPrice).toEqual(Option.some(1));
+      expect(result.allocations[n - 1]?.price).toEqual(Option.some(0));
+    }),
+  );
+
+  it.effect("shares one price level among 200,000 bids", () =>
+    Effect.gen(function* () {
+      // One unit each, and the one left over to the first.
+      const result = yield* Auction.run(
+        { supply: n + 1 },
+        Arr.makeBy(n, () => bid(A, 2, 5)),
+      ).pipe(Effect.provideService(TieBreak.TieBreak, TieBreak.first));
+      expect(result.allocated).toBe(n + 1);
+      expect(result.allocations[0]?.allocated).toBe(2);
+      expect(result.allocations[1]?.allocated).toBe(1);
     }),
   );
 });
@@ -205,11 +242,16 @@ describe("dutch", () => {
       const stay = yield* Effect.flip(
         Auction.dutch(clock, () => Effect.succeed(Auction.ClockResponse.Stay())),
       );
-      expect(stay).toMatchObject({ _tag: "InvalidClockResponse", bidder: A });
+      expect(stay).toMatchObject({
+        bidder: A,
+        reason: { _tag: "NotAnOption", auction: "Dutch", response: "Stay" },
+      });
       const tooMany = yield* Effect.flip(
         Auction.dutch(clock, () => Effect.succeed(Auction.ClockResponse.Take({ quantity: 3 }))),
       );
-      expect(tooMany._tag).toBe("InvalidClockResponse");
+      expect(tooMany).toMatchObject({
+        reason: { _tag: "InvalidTake", quantity: 3, remaining: 2 },
+      });
     }),
   );
 });
@@ -250,7 +292,103 @@ describe("english", () => {
       const take = yield* Effect.flip(
         Auction.english(clock, () => Effect.succeed(Auction.ClockResponse.Take({ quantity: 1 }))),
       );
-      expect(take).toMatchObject({ _tag: "InvalidClockResponse", bidder: A });
+      expect(take).toMatchObject({
+        bidder: A,
+        reason: { _tag: "NotAnOption", auction: "English", response: "Take" },
+      });
     }),
   );
+});
+
+/** Why `auction` could not be run. */
+const reasonOf = <X, E>(auction: Effect.Effect<X, Auction.InvalidAuction | E>) =>
+  Effect.map(Effect.flip(auction), (error) =>
+    error instanceof Auction.InvalidAuction ? error.reason : error,
+  );
+
+describe("clock settings", () => {
+  const clock: Auction.Clock = { bidders: [A, B], start: 50, step: 10 };
+  it.effect("rejects settings under which neither auction could finish", () =>
+    Effect.gen(function* () {
+      const settings: ReadonlyArray<Auction.Clock> = [
+        { ...clock, step: 0 },
+        { ...clock, step: -10 },
+        { ...clock, step: Infinity },
+        // At 1e20 the next number is 16,384 away.
+        { ...clock, start: 1e20 },
+        { ...clock, start: NaN },
+        { ...clock, bidders: [A, B, A] },
+      ];
+      const expected = [
+        { _tag: "InvalidStep", step: 0 },
+        { _tag: "InvalidStep", step: -10 },
+        { _tag: "InvalidStep", step: Infinity },
+        { _tag: "InvalidStep", step: 10 },
+        { _tag: "InvalidStart", start: NaN },
+        { _tag: "DuplicateBidder", bidder: A },
+      ];
+      const dutch = yield* Effect.forEach(settings, (c) => reasonOf(Auction.dutch(c, truthful)), {
+        concurrency: 1,
+      });
+      expect(dutch).toEqual(expected);
+      const english = yield* Effect.forEach(
+        settings,
+        (c) => reasonOf(Auction.english(c, truthful)),
+        { concurrency: 1 },
+      );
+      expect(english).toEqual(expected);
+    }),
+  );
+
+  it.effect("rejects a floor above the opening price and a supply that is not whole", () =>
+    Effect.gen(function* () {
+      const floor = yield* reasonOf(Auction.dutch({ ...clock, floor: 60 }, truthful));
+      expect(floor).toEqual({ _tag: "InvalidFloor", floor: 60, start: 50 });
+      const supply = yield* reasonOf(Auction.dutch({ ...clock, supply: 1.5 }, truthful));
+      expect(supply).toEqual({ _tag: "InvalidSupply", supply: 1.5, unit: 1 });
+    }),
+  );
+});
+
+describe("errors", () => {
+  it("say in words what is wrong", () => {
+    const auctions: ReadonlyArray<Auction.InvalidAuctionReason> = [
+      { _tag: "InvalidUnit", unit: 0 },
+      { _tag: "InvalidSupply", supply: 7, unit: 5 },
+      { _tag: "InvalidStart", start: NaN },
+      { _tag: "InvalidStep", step: 0 },
+      { _tag: "InvalidFloor", floor: 60, start: 50 },
+      { _tag: "DuplicateBidder", bidder: A },
+    ];
+    expect(Arr.map(auctions, (reason) => new Auction.InvalidAuction({ reason }).message)).toEqual([
+      "the unit must be positive, not 0",
+      "the supply must be a positive whole number of units of 5, not 7",
+      "the opening price must be finite, not NaN",
+      "the step must be positive and move the price, not 0",
+      "the floor must be finite and at most the opening price 50, not 60",
+      "bidder A is listed twice",
+    ]);
+    const rejected: ReadonlyArray<Auction.InvalidBidReason> = [
+      { _tag: "InvalidPrice", price: NaN },
+      { _tag: "InvalidQuantity", quantity: 7, unit: 5, minimum: 10 },
+    ];
+    expect(
+      Arr.map(rejected, (reason, index) => new Auction.InvalidBid({ index, reason }).message),
+    ).toEqual([
+      "bid 0: the price must be a finite number, not NaN",
+      "bid 1: the quantity must be a whole number of units of 5, at least 10, not 7",
+    ]);
+    const answers: ReadonlyArray<Auction.InvalidClockResponseReason> = [
+      { _tag: "NotAnOption", auction: "Dutch", response: "Stay" },
+      { _tag: "NotAnOption", auction: "English", response: "Take" },
+      { _tag: "InvalidTake", quantity: 3, remaining: 2 },
+    ];
+    expect(
+      Arr.map(answers, (reason) => new Auction.InvalidClockResponse({ bidder: A, reason }).message),
+    ).toEqual([
+      "bidder A: Stay is not an answer in a Dutch auction",
+      "bidder A: Take is not an answer in an English auction",
+      "bidder A: a take must be a whole number of units from 1 to 2, not 3",
+    ]);
+  });
 });

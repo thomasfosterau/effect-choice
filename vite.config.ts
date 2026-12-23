@@ -186,6 +186,8 @@ export default defineConfig({
             "it.effect",
             "it.effect.each",
             "it.effect.skipIf",
+            "it.effect.prop",
+            "it.prop",
             "it.live",
             "it.live.each",
             "it.live.skipIf",
@@ -200,6 +202,14 @@ export default defineConfig({
         files: ["src/Auction.ts", "src/Draft.ts"],
         rules: {
           "effect/avoid-object-type": "off",
+        },
+      },
+      // The errors that report an invalid number carry it as it was given,
+      // which may be `NaN` or infinite.
+      {
+        files: ["src/Auction.ts", "src/Vote.ts"],
+        rules: {
+          "effecttsgo/schema-number": "off",
         },
       },
       {
@@ -242,6 +252,8 @@ export default defineConfig({
       reportsDirectory: "./coverage",
       include: ["src/**/*.ts", "examples/**/*.ts"],
       exclude: ["**/*.d.ts"],
+      // A floor just under today's figures; raise it as they rise.
+      thresholds: { statements: 97, branches: 92, functions: 96, lines: 97 },
     },
   },
 });

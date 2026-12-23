@@ -1,13 +1,18 @@
 import { it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
-import * as Random from "effect/Random";
 import * as Rational from "effect/Rational";
 import { describe, expect } from "vite-plus/test";
 import { Choice, TieBreak, Vote } from "../src/index.ts";
 
-const [a, b, c, d, e, f] = Arr.map(["a", "b", "c", "d", "e", "f"], Choice.AlternativeId);
+const a = Choice.AlternativeId("a");
+const b = Choice.AlternativeId("b");
+const c = Choice.AlternativeId("c");
+const d = Choice.AlternativeId("d");
+const e = Choice.AlternativeId("e");
+const f = Choice.AlternativeId("f");
 const candidates = (...ids: ReadonlyArray<Choice.AlternativeId>) =>
   Arr.map(ids, (id) => ({ id, name: id.toUpperCase() }));
 const times = (n: number, ballot: Vote.Ballot) => Arr.replicate(ballot, n);
@@ -25,6 +30,27 @@ describe("quotas", () => {
   it("rounds the Hare quota up", () => {
     expect(Vote.hareQuota(11, 2)).toBe(6);
     expect(Vote.hareQuota(100, 4)).toBe(25);
+  });
+});
+
+describe("InvalidElection", () => {
+  it("says in words why the election cannot be counted", () => {
+    const reasons: ReadonlyArray<Vote.InvalidElectionReason> = [
+      { _tag: "InvalidSeats", seats: 0 },
+      { _tag: "NotSingleSeat", method: "instant runoff", seats: 2 },
+      { _tag: "DuplicateCandidate", id: a },
+      { _tag: "TooFewCandidates", candidates: 1, seats: 2 },
+      { _tag: "InvalidMinimumPreferences", minimumPreferences: 1.5 },
+      { _tag: "InvalidQuota", quota: NaN },
+    ];
+    expect(Arr.map(reasons, (reason) => new Vote.InvalidElection({ reason }).message)).toEqual([
+      "the seats must be a positive whole number, not 0",
+      "instant runoff fills a single seat, not 2",
+      "candidate a is listed twice",
+      "there are fewer candidates (1) than seats (2)",
+      "the minimum preferences must be a positive whole number, not 1.5",
+      "the quota must be a positive whole number, not NaN",
+    ]);
   });
 });
 
@@ -134,7 +160,12 @@ describe("stv", () => {
         Effect.provideService(TieBreak.TieBreak, TieBreak.refuse),
         Effect.flip,
       );
-      expect(refused).toBeInstanceOf(TieBreak.TieUnresolved);
+      expect(refused).toMatchObject({
+        _tag: "TieUnresolved",
+        context: { _tag: "Exclusion", count: 2 },
+        tied: [a, b, c],
+      });
+      expect(refused.message).toBe("3 tied: exclusion at count 2");
     }),
   );
 
@@ -149,53 +180,72 @@ describe("stv", () => {
         (election) => Effect.flip(Vote.stv(election, [], lastBundle)),
         { concurrency: 1 },
       );
-      expect(Arr.map(errors, (error) => error._tag)).toEqual([
-        "InvalidElection",
-        "InvalidElection",
-        "InvalidElection",
+      expect(errors).toMatchObject([
+        { reason: { _tag: "InvalidSeats", seats: 0 } },
+        { reason: { _tag: "TooFewCandidates", candidates: 2, seats: 3 } },
+        { reason: { _tag: "DuplicateCandidate", id: a } },
       ]);
     }),
   );
 
-  it.effect("keeps every vote accounted for on random ballots", () =>
-    Effect.forEach(
-      Arr.range(1, 40),
-      (seed) =>
-        Effect.gen(function* () {
-          const ids = [a, b, c, d, e, f];
-          const ballots = yield* Effect.forEach(
-            Arr.range(1, 150),
-            () =>
-              Effect.zipWith(
-                Random.shuffle(ids),
-                Random.nextIntBetween(1, ids.length),
-                (order, n) => Arr.take(order, n),
-              ),
-            { concurrency: 1 },
-          );
-          const result = yield* Vote.stv(
-            { seats: 3, candidates: candidates(...ids) },
-            ballots,
-            lastBundle,
-          );
-          expect(result.elected).toHaveLength(3);
-          expect(Arr.dedupe([...result.elected, ...result.excluded])).toHaveLength(
-            result.elected.length + result.excluded.length,
-          );
-          Arr.forEach(result.counts, (count) => {
-            const total = Arr.reduce(
-              Arr.map(ids, (id) => count.totals[id] ?? 0),
-              0,
-              (x, y) => x + y,
-            );
-            expect(total + count.setAside).toBe(result.formal);
-          });
-          // Nobody elected on quota holds more than a quota once surpluses are
-          // transferred, and the last count is where the result was declared.
-          expect(result.counts[result.counts.length - 1]?.elected.length).toBeGreaterThan(0);
-        }).pipe(Random.withSeed(seed)),
-      { discard: true, concurrency: 1 },
-    ),
+  it.effect("rejects a quota or minimum that is not a positive whole number", () =>
+    Effect.gen(function* () {
+      const election = { seats: 2, candidates: candidates(a, b, c) };
+      // A Droop quota without its floor: 11 / 3.
+      const ballots = [...times(6, [a, b]), ...times(3, [b]), ...times(2, [c])];
+      const reasons = yield* Effect.forEach(
+        [
+          { quota: (formal: number, seats: number) => formal / (seats + 1) },
+          { quota: () => 0 },
+          { quota: () => NaN },
+          { minimumPreferences: 1.5 },
+        ],
+        (rules) =>
+          Effect.flip(Vote.stv(election, ballots, rules)).pipe(
+            Effect.map((error) => (error instanceof Vote.InvalidElection ? error.reason : error)),
+          ),
+        { concurrency: 1 },
+      );
+      expect(reasons).toEqual([
+        { _tag: "InvalidQuota", quota: 11 / 3 },
+        { _tag: "InvalidQuota", quota: 0 },
+        { _tag: "InvalidQuota", quota: NaN },
+        { _tag: "InvalidMinimumPreferences", minimumPreferences: 1.5 },
+      ]);
+    }),
+  );
+
+  it.effect("sends a tie at quota for too few vacancies to the tie rule", () =>
+    Effect.gen(function* () {
+      // At a quota of 2 all three get there: c on 3, and a and b level on 2.
+      const count = Vote.stv(
+        { seats: 2, candidates: candidates(a, b, c) },
+        [...times(2, [a]), ...times(2, [b]), ...times(3, [c])],
+        { quota: () => 2 },
+      );
+      const refused = yield* count.pipe(
+        Effect.provideService(TieBreak.TieBreak, TieBreak.refuse),
+        Effect.flip,
+      );
+      expect(refused).toMatchObject({ context: { _tag: "Quota", count: 1 }, tied: [a, b] });
+      const first = yield* count.pipe(Effect.provideService(TieBreak.TieBreak, TieBreak.first));
+      expect(first.elected).toEqual([c, a]);
+    }),
+  );
+
+  it.effect("leaves an election with no formal ballots to the tie rule, whatever the quota", () =>
+    Effect.gen(function* () {
+      const election = { seats: 1, candidates: candidates(a, b) };
+      const refused = yield* Effect.forEach(
+        [Vote.droopQuota, Vote.hareQuota],
+        (quota) => Effect.flip(Vote.stv(election, [], { quota })),
+        { concurrency: 1 },
+      ).pipe(Effect.provideService(TieBreak.TieBreak, TieBreak.refuse));
+      expect(refused).toMatchObject([
+        { context: { _tag: "Exclusion", count: 2 }, tied: [a, b] },
+        { context: { _tag: "Exclusion", count: 2 }, tied: [a, b] },
+      ]);
+    }),
   );
 });
 
@@ -207,6 +257,11 @@ describe("mechanism", () => {
         [[a], [a], [b]],
       );
       expect(result.elected).toEqual([a]);
+      const approved = yield* Choice.resolve(
+        Vote.mechanism({ seats: 1, candidates: candidates(a, b) }, Vote.approval),
+        [HashSet.make(a, b), HashSet.make(b)],
+      );
+      expect(approved.elected).toEqual([b]);
     }),
   );
 });
@@ -280,7 +335,13 @@ describe("single-winner and scoring methods", () => {
       expect(result.elected).toEqual([a]);
       expect(result.counts[0]?.totals).toEqual({ a: 3, b: 2, c: 2, d: 1 });
       const many = yield* Effect.flip(Vote.firstPastThePost({ ...one, seats: 2 }, ballots));
-      expect(many._tag).toBe("InvalidElection");
+      expect(many).toMatchObject({ reason: { _tag: "NotSingleSeat", seats: 2 } });
+      const handled = yield* Vote.firstPastThePost({ ...one, seats: 2 }, ballots).pipe(
+        Effect.catchReason("InvalidElection", "NotSingleSeat", ({ seats }) =>
+          Effect.succeed(seats),
+        ),
+      );
+      expect(handled).toBe(2);
     }),
   );
 
@@ -304,9 +365,23 @@ describe("single-winner and scoring methods", () => {
 
   it.effect("counts approvals", () =>
     Effect.gen(function* () {
-      const result = yield* Vote.approval({ ...one, seats: 2 }, ballots);
+      const approvals = Arr.map(ballots, (ballot) => HashSet.fromIterable(ballot));
+      const result = yield* Vote.approval({ ...one, seats: 2 }, approvals);
       expect(result.counts[0]?.totals).toEqual({ a: 3, b: 7, c: 5, d: 1 });
       expect(result.elected).toEqual([b, c]);
+    }),
+  );
+
+  it.effect("ignores unknown candidates wherever an approval ballot lists them", () =>
+    Effect.gen(function* () {
+      // e and f are not standing.
+      const result = yield* Vote.approval({ ...one, seats: 2 }, [
+        HashSet.make(a, e, b),
+        HashSet.make(e, f),
+      ]);
+      expect(result.counts[0]?.totals).toEqual({ a: 1, b: 1, c: 0, d: 0 });
+      expect(result.formal).toBe(1);
+      expect(result.informal).toBe(1);
     }),
   );
 

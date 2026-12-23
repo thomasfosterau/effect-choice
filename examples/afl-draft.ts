@@ -11,6 +11,7 @@
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { type Choice, Draft } from "@thomasfosterau/effect-choice";
 
 /** How a season ended. */
@@ -29,6 +30,12 @@ export interface Season {
   readonly premier: Choice.ActorId;
 }
 
+/** A season or draft setting that makes no draft. */
+export class InvalidAflDraft extends Schema.TaggedError<
+  InvalidAflDraft,
+  { readonly brand: unique symbol }
+>()("InvalidAflDraft", { reason: Schema.String }) {}
+
 /**
  * The order clubs pick in each round: non-finalists in reverse ladder order,
  * then finalists by the week they were knocked out (reverse ladder order
@@ -36,7 +43,7 @@ export interface Season {
  */
 export const draftOrder = (
   season: Season,
-): Effect.Effect<ReadonlyArray<Choice.ActorId>, Draft.InvalidDraft> => {
+): Effect.Effect<ReadonlyArray<Choice.ActorId>, InvalidAflDraft> => {
   const finalists = [
     ...season.eliminationFinalLosers,
     ...season.semiFinalLosers,
@@ -49,11 +56,11 @@ export const draftOrder = (
     Arr.filter(reverseLadder, (club) => Arr.contains(clubs, club));
   if (Arr.dedupe(finalists).length !== finalists.length) {
     return Effect.fail(
-      new Draft.InvalidDraft({ reason: "a club is listed among the finalists twice" }),
+      new InvalidAflDraft({ reason: "a club is listed among the finalists twice" }),
     );
   }
   if (!Arr.every(finalists, (club) => Arr.contains(season.ladder, club))) {
-    return Effect.fail(new Draft.InvalidDraft({ reason: "every finalist must be on the ladder" }));
+    return Effect.fail(new InvalidAflDraft({ reason: "every finalist must be on the ladder" }));
   }
   return Effect.succeed([
     ...Arr.filter(reverseLadder, (club) => !Arr.contains(finalists, club)),
@@ -116,6 +123,9 @@ export interface AflDraft {
   readonly discount?: number;
 }
 
+/** A pick in an AFL draft. */
+type AflPick = Draft.Pick<"Regular" | "Priority">;
+
 /** After the last pick of `round`. */
 const endOfRound = (picks: ReadonlyArray<Draft.Pick>, round: number): number =>
   Option.match(
@@ -138,31 +148,31 @@ const roundOf: Record<Placement, number> = {
   EndOfSecondRound: 2,
 };
 
-const validate = (rounds: number, discount: number): Effect.Effect<void, Draft.InvalidDraft> =>
+const validate = (rounds: number, discount: number): Effect.Effect<void, InvalidAflDraft> =>
   !Number.isInteger(rounds) || rounds < 1
-    ? Effect.fail(new Draft.InvalidDraft({ reason: "a draft has at least one round" }))
+    ? Effect.fail(new InvalidAflDraft({ reason: "a draft has at least one round" }))
     : discount < 0 || discount > 1
-      ? Effect.fail(new Draft.InvalidDraft({ reason: "the discount is a share from 0 to 1" }))
+      ? Effect.fail(new InvalidAflDraft({ reason: "the discount is a share from 0 to 1" }))
       : Effect.void;
 
 /** The AFL draft as a generic {@link Draft.Draft}. */
-export const toDraft = (afl: AflDraft): Effect.Effect<Draft.Draft, Draft.InvalidDraft> =>
+export const toDraft = (
+  afl: AflDraft,
+): Effect.Effect<Draft.Draft, InvalidAflDraft | Draft.InvalidDraft> =>
   Effect.gen(function* () {
     const discount = afl.discount ?? 0.2;
     yield* validate(afl.rounds, discount);
     const order = yield* draftOrder(afl.season);
-    const prioritised = Arr.reduce(
-      afl.priorityPicks ?? [],
-      Draft.linear(order, afl.rounds),
-      (picks, priority) =>
-        Draft.insert(picks, placeAt[priority.placement](picks), [
-          {
-            round: roundOf[priority.placement],
-            originalTeam: priority.club,
-            team: priority.club,
-            kind: "Priority",
-          },
-        ]),
+    const regular: ReadonlyArray<AflPick> = Draft.linear(order, afl.rounds);
+    const prioritised = Arr.reduce(afl.priorityPicks ?? [], regular, (picks, priority) =>
+      Draft.insert(picks, placeAt[priority.placement](picks), [
+        {
+          round: roundOf[priority.placement],
+          originalTeam: priority.club,
+          team: priority.club,
+          kind: "Priority",
+        },
+      ]),
     );
     const picks = yield* Effect.reduce(
       afl.trades ?? [],
@@ -193,5 +203,8 @@ export const toDraft = (afl: AflDraft): Effect.Effect<Draft.Draft, Draft.Invalid
 export const run = <E, R>(
   afl: AflDraft,
   agent: Choice.Agent<Draft.Prompt, Draft.Response, E, R>,
-): Effect.Effect<Draft.Result, Draft.InvalidDraft | Draft.InvalidResponse | E, R> =>
-  Effect.flatMap(toDraft(afl), (draft) => Draft.run(draft, agent));
+): Effect.Effect<
+  Draft.Result,
+  InvalidAflDraft | Draft.InvalidDraft | Draft.InvalidResponse | E,
+  R
+> => Effect.flatMap(toDraft(afl), (draft) => Draft.run(draft, agent));

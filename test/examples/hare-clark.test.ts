@@ -5,7 +5,9 @@ import { describe, expect } from "vite-plus/test";
 import { Choice } from "@thomasfosterau/effect-choice";
 import * as HareClark from "../../examples/hare-clark.ts";
 
-const [a, b, c] = Arr.map(["a", "b", "c"], Choice.AlternativeId);
+const a = Choice.AlternativeId("a");
+const b = Choice.AlternativeId("b");
+const c = Choice.AlternativeId("c");
 const election = { seats: 2, candidates: Arr.map([a, b, c], (id) => ({ id, name: id })) };
 const ballots = [
   ...Arr.replicate([a, b], 4),

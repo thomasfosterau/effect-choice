@@ -2,28 +2,41 @@
 
 Each mechanism is a way for actors to choose outcomes, with rules you configure. This page lists the rules each module offers and where it simplifies them. The module doc comments go into more detail, and [`examples/`](https://github.com/thomasfosterau/effect-choice/tree/trunk/examples) shows real-world systems assembled from them.
 
+## Ties and errors
+
+A tie that a mechanism's own rules can't settle goes to the `TieBreak` rule in context.
+
+| Rule        | Settles a tie by                                                                                                                         |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `lot`       | The default: drawing lots from a cryptographically secure source, so nobody can predict the draw. `Random.withSeed` has no effect on it. |
+| `seededLot` | Drawing lots with Effect's `Random`, repeatable under `Random.withSeed`: for tests and for counts that must be repeatable.               |
+| `first`     | Taking the first in the order the mechanism found them.                                                                                  |
+| `refuse`    | Failing with `TieUnresolved`, whose `context` says what the tie is about and whose `tied` lists what is tied.                            |
+
+Every `Invalid*` error has a tagged `reason`, so `Effect.catchReason("InvalidElection", "InvalidSeats", …)` handles one kind of mistake, and a `message` that puts it in words.
+
 ## Elections (`Vote`)
 
-Voters' ballots list candidates in order of preference (or, for approval voting, the candidates they approve of). Preferences count up to the first unknown or repeated candidate, and a ballot needs at least `minimumPreferences` of them to be formal (default 1).
+Voters' ballots list candidates in order of preference. Preferences count up to the first unknown or repeated candidate, and a ballot needs at least `minimumPreferences` of them to be formal (default 1). An approval ballot is instead a `HashSet` of the candidates the voter approves of, with no order: unknown candidates are ignored, and it is formal if any known candidate is left. If no ballot is formal, every candidate ties on nothing and the `TieBreak` rule decides.
 
 | Method                          | Rule                                                                                                               |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `firstPastThePost`              | One seat: the most first preferences wins.                                                                         |
 | `plurality`                     | The `seats` candidates with the most first preferences. With more than one seat, the single non-transferable vote. |
-| `approval`                      | One point for each candidate a ballot lists. The `seats` most approved are elected.                                |
+| `approval`                      | One point for each known candidate in a ballot's set. The `seats` most approved are elected.                       |
 | `borda`                         | With `n` candidates, `n - 1` points for a first preference, `n - 2` for a second, and so on.                       |
 | `instantRunoff(rules)`          | One seat, by the single transferable vote.                                                                         |
 | `stv(election, ballots, rules)` | The single transferable vote, with the rules below.                                                                |
 
 | STV rule       | Options                                                                                                                                                                                                                                                                                   |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `quota`        | `droopQuota` (the default), `floor(formal / (seats + 1)) + 1`; `hareQuota`, `ceil(formal / seats)`; or your own function.                                                                                                                                                                 |
+| `quota`        | `droopQuota` (the default), `floor(formal / (seats + 1)) + 1`; `hareQuota`, `ceil(formal / seats)` and at least 1; or your own function, which must return a positive whole number.                                                                                                       |
 | `surplus`      | `"WeightedInclusive"` (the default): every paper, each parcel at its own value times surplus over total. `"Inclusive"`: every paper at surplus over papers. `"LastBundle"`: only the parcel that reached quota, at surplus over its continuing papers, capped at the value it arrived at. |
 | `exclusion`    | `"AllAtOnce"` (the default), or `"ByTransferValue"`: one count per value, highest first.                                                                                                                                                                                                  |
 | `surplusOrder` | `"Largest"` (the default) or `"ElectionOrder"`.                                                                                                                                                                                                                                           |
 | Every count    | Each recipient gets the floor of its papers times their value. Exhausted papers and fractions lost to rounding are set aside, so the totals plus the set-aside always equal the formal vote. Values are exact `Rational`s.                                                                |
 | Election       | A candidate is elected at quota and gets no more papers. When the continuing candidates are no more than the vacancies left, they're all elected.                                                                                                                                         |
-| Ties           | Decided by the most recent count at which the tied candidates' totals differed, then by the `TieBreak` rule.                                                                                                                                                                              |
+| Ties           | Decided by the most recent count at which the tied candidates' totals differed, then by the `TieBreak` rule. The same goes for a tie for the last vacancy when a low quota lets more candidates reach it than there are vacancies.                                                        |
 
 Scoring methods send ties straight to the `TieBreak` rule.
 
@@ -44,7 +57,7 @@ Each bid is a quantity at a price. The supply goes to the best bids first.
 
 ### Clock auctions (`dutch`, `english`)
 
-The auctioneer calls a price and asks each bidder in turn, as a sequential `Choice.Protocol`.
+The auctioneer calls a price and asks each bidder in turn, as a sequential `Choice.Protocol`. Settings that could keep the auction from ending or make it meaningless (a step that isn't positive, a floor above the start, a supply that isn't a positive whole number, a bidder listed twice) fail with `InvalidAuction`.
 
 | Auction   | Rule                                                                                                                                                                                                                                                                                 |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

@@ -44,6 +44,8 @@ assert<
   >
 >();
 const fptp: Vote.Method = Vote.firstPastThePost;
+// @ts-expect-error -- an approval ballot is a set, so approval is not a method for rankings.
+const approval: Vote.Method = Vote.approval;
 assert<
   Equals<
     ReturnType<typeof Auction.run>,
@@ -57,4 +59,4 @@ assert<Equals<Auction.Result["marginalPrice"], Option.Option<number>>>();
 assert<Equals<Draft.Response["_tag"], "Select" | "Pass" | "Match" | "Decline">>();
 const pass: Draft.Response = Draft.Response.Pass();
 
-export { actor, fptp, pass, unbranded };
+export { actor, approval, fptp, pass, unbranded };
