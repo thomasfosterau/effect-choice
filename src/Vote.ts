@@ -19,6 +19,9 @@
  * set-aside always add up to the formal vote. Transfer values are exact
  * rationals, so a count is reproducible to the vote.
  *
+ * Ballots for the ranked methods are {@link Ballot}s, in order of preference;
+ * {@link approval} takes {@link ApprovalBallot}s, which have no order.
+ *
  * Ties go to the candidate who was lower (or higher) at the most recent count
  * at which the tied candidates' totals differed, and otherwise to the active
  * {@link TieBreak.TieBreak} rule.
@@ -27,6 +30,10 @@
  */
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as HashSet from "effect/HashSet";
+import * as Match from "effect/Match";
+import * as MutableHashMap from "effect/MutableHashMap";
+import * as MutableHashSet from "effect/MutableHashSet";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Rational from "effect/Rational";
@@ -59,6 +66,15 @@ export interface Candidate {
  * @since 0.1.0
  */
 export type Ballot = ReadonlyArray<Choice.AlternativeId>;
+
+/**
+ * One voter's approval ballot: the candidates the voter approves of, in no
+ * order. Unknown candidates are ignored, and a ballot is informal when it
+ * approves of no known candidate.
+ *
+ * @since 0.1.0
+ */
+export type ApprovalBallot = HashSet.HashSet<Choice.AlternativeId>;
 
 /**
  * The election being counted.
@@ -112,7 +128,11 @@ export type SurplusOrder = "Largest" | "ElectionOrder";
  * @since 0.1.0
  */
 export interface Rules {
-  /** The quota for a number of formal ballots and seats. Defaults to {@link droopQuota}. */
+  /**
+   * The quota for a number of formal ballots and seats: a positive whole
+   * number, or the count fails with {@link InvalidElection}. Defaults to
+   * {@link droopQuota}.
+   */
   readonly quota?: (formal: number, seats: number) => number;
   /** How surpluses are transferred. Defaults to `"WeightedInclusive"`. */
   readonly surplus?: SurplusMethod;
@@ -120,7 +140,7 @@ export interface Rules {
   readonly exclusion?: ExclusionMethod;
   /** Which pending surplus is transferred first. Defaults to `"Largest"`. */
   readonly surplusOrder?: SurplusOrder;
-  /** The fewest valid preferences a formal ballot shows. Defaults to `1`. */
+  /** The fewest valid preferences a formal ballot shows: a positive whole number. Defaults to `1`. */
   readonly minimumPreferences?: number;
 }
 
@@ -195,9 +215,79 @@ export interface Result {
   readonly counts: ReadonlyArray<Count>;
 }
 
+/** An `AlternativeId` in an error. */
+const alternativeId = Schema.String.pipe(
+  Schema.fromBrand("@thomasfosterau/effect-choice/AlternativeId", Choice.AlternativeId),
+);
+
 /**
- * An election that cannot be counted: no vacancies, fewer candidates than
- * vacancies, or a repeated candidate identifier.
+ * Why an election cannot be counted.
+ *
+ * - `InvalidSeats`: the seats are not a positive whole number.
+ * - `NotSingleSeat`: the method fills one seat, and the election has another
+ *   number of them.
+ * - `DuplicateCandidate`: two candidates have the same identifier.
+ * - `TooFewCandidates`: there are fewer candidates than seats.
+ * - `InvalidMinimumPreferences`: {@link Rules.minimumPreferences} is not a
+ *   positive whole number.
+ * - `InvalidQuota`: {@link Rules.quota} returned something other than a
+ *   positive whole number.
+ *
+ * @since 0.1.0
+ */
+export const InvalidElectionReason = Schema.Union([
+  Schema.TaggedStruct("InvalidSeats", {
+    /** The seats given. */
+    seats: Schema.Number,
+  }),
+  Schema.TaggedStruct("NotSingleSeat", {
+    /** The method, in words. */
+    method: Schema.String,
+    /** The seats given. */
+    seats: Schema.Number,
+  }),
+  Schema.TaggedStruct("DuplicateCandidate", {
+    /** The repeated identifier. */
+    id: alternativeId,
+  }),
+  Schema.TaggedStruct("TooFewCandidates", {
+    /** How many candidates are standing. */
+    candidates: Schema.Int,
+    /** The seats to fill. */
+    seats: Schema.Int,
+  }),
+  Schema.TaggedStruct("InvalidMinimumPreferences", {
+    /** The minimum given. */
+    minimumPreferences: Schema.Number,
+  }),
+  Schema.TaggedStruct("InvalidQuota", {
+    /** The quota the rule returned. */
+    quota: Schema.Number,
+  }),
+]);
+
+/**
+ * Why an election cannot be counted: the type of
+ * {@link InvalidElectionReason}.
+ *
+ * @since 0.1.0
+ */
+export type InvalidElectionReason = typeof InvalidElectionReason.Type;
+
+const describeInvalidElection = Match.typeTags<InvalidElectionReason, string>()({
+  InvalidSeats: ({ seats }) => `the seats must be a positive whole number, not ${seats}`,
+  NotSingleSeat: ({ method, seats }) => `${method} fills a single seat, not ${seats}`,
+  DuplicateCandidate: ({ id }) => `candidate ${id} is listed twice`,
+  TooFewCandidates: ({ candidates, seats }) =>
+    `there are fewer candidates (${candidates}) than seats (${seats})`,
+  InvalidMinimumPreferences: ({ minimumPreferences }) =>
+    `the minimum preferences must be a positive whole number, not ${minimumPreferences}`,
+  InvalidQuota: ({ quota }) => `the quota must be a positive whole number, not ${quota}`,
+});
+
+/**
+ * An election that cannot be counted, with a tagged
+ * {@link InvalidElectionReason} that `Effect.catchReason` can handle.
  *
  * @since 0.1.0
  */
@@ -206,8 +296,17 @@ export class InvalidElection extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("InvalidElection", {
   /** Why the election cannot be counted. */
-  reason: Schema.String,
-}) {}
+  reason: InvalidElectionReason,
+}) {
+  /** The reason in words. */
+  override get message(): string {
+    return describeInvalidElection(this.reason);
+  }
+}
+
+const invalid = (reason: InvalidElectionReason) => Effect.fail(new InvalidElection({ reason }));
+
+const isPositiveInteger = (value: number) => Number.isSafeInteger(value) && value > 0;
 
 /**
  * The Droop quota for `formal` ballots and `seats` vacancies:
@@ -220,11 +319,24 @@ export const droopQuota = (formal: number, seats: number): number =>
 
 /**
  * The Hare quota for `formal` ballots and `seats` vacancies:
- * `ceil(formal / seats)`.
+ * `ceil(formal / seats)`, and at least 1, as {@link droopQuota} is when there
+ * are no formal ballots.
  *
  * @since 0.1.0
  */
-export const hareQuota = (formal: number, seats: number): number => Math.ceil(formal / seats);
+export const hareQuota = (formal: number, seats: number): number =>
+  Math.max(1, Math.ceil(formal / seats));
+
+/** The preferences of `ballot` before the first that `known` lacks or that repeats an earlier one. */
+const preferencesAmong = (ballot: Ballot, known: HashSet.HashSet<Choice.AlternativeId>): Ballot => {
+  const seen = MutableHashSet.empty<Choice.AlternativeId>();
+  // A repeat leaves the set the size it was.
+  return Arr.takeWhile(
+    ballot,
+    (id, index) =>
+      HashSet.has(known, id) && MutableHashSet.size(MutableHashSet.add(seen, id)) > index,
+  );
+};
 
 /**
  * The preferences of `ballot` that count: those before the first unknown or
@@ -235,11 +347,7 @@ export const hareQuota = (formal: number, seats: number): number => Math.ceil(fo
 export const validPreferences = (
   ballot: Ballot,
   candidates: ReadonlyArray<Choice.AlternativeId>,
-): Ballot =>
-  Arr.takeWhile(
-    ballot,
-    (id, index) => Arr.contains(candidates, id) && !Arr.contains(Arr.take(ballot, index), id),
-  );
+): Ballot => preferencesAmong(ballot, HashSet.fromIterable(candidates));
 
 // --- The count ---------------------------------------------------------------
 
@@ -257,8 +365,6 @@ interface Parcel {
 }
 
 type Status = "continuing" | "elected" | "excluded";
-
-const continuingStatus: Status = "continuing";
 
 interface State {
   readonly rules: Required<Rules>;
@@ -322,6 +428,9 @@ const route = (state: State, papers: ReadonlyArray<Paper>): Routed => {
   };
 };
 
+/** The lowest or highest of some totals: `Arr.min` or `Arr.max`. */
+type Pick = (totals: Arr.NonEmptyReadonlyArray<number>, order: Order.Order<number>) => number;
+
 /**
  * Narrows `tied` to the candidates `pick` prefers at the most recent count at
  * which their totals differ, then asks the tie rule.
@@ -329,49 +438,85 @@ const route = (state: State, papers: ReadonlyArray<Paper>): Routed => {
 const breakTie = (
   state: State,
   tied: Arr.NonEmptyReadonlyArray<Choice.AlternativeId>,
-  pick: (totals: ReadonlyArray<number>) => number,
-  reason: string,
+  pick: Pick,
+  context: TieBreak.TieContext,
 ): Effect.Effect<Choice.AlternativeId, TieBreak.TieUnresolved> => {
   const narrowed = Arr.reduceRight(state.counts, tied, (remaining, count) => {
-    const best = pick(Arr.map(remaining, (id) => totalOf(count.totals, id)));
+    const best = pick(
+      Arr.map(remaining, (id) => totalOf(count.totals, id)),
+      Order.Number,
+    );
     const kept = Arr.filter(remaining, (id) => totalOf(count.totals, id) === best);
     return Arr.isReadonlyArrayNonEmpty(kept) ? kept : remaining;
   });
-  return TieBreak.choose(narrowed, reason);
+  return TieBreak.choose(narrowed, context);
 };
 
 const extreme = (
   state: State,
   candidates: Arr.NonEmptyReadonlyArray<Choice.AlternativeId>,
   value: (id: Choice.AlternativeId) => number,
-  direction: "lowest" | "highest",
-  reason: string,
+  pick: Pick,
+  context: TieBreak.TieContext,
 ): Effect.Effect<Choice.AlternativeId, TieBreak.TieUnresolved> => {
-  const pick = (values: ReadonlyArray<number>) =>
-    direction === "lowest" ? Math.min(...values) : Math.max(...values);
-  const best = pick(Arr.map(candidates, value));
+  const best = pick(Arr.map(candidates, value), Order.Number);
   const tied = Arr.filter(candidates, (id) => value(id) === best);
   return Arr.isReadonlyArrayNonEmpty(tied)
-    ? breakTie(state, tied, pick, reason)
+    ? breakTie(state, tied, pick, context)
     : Effect.succeed(Arr.headNonEmpty(candidates));
 };
 
-/** Elects every continuing candidate at or above quota, highest total first. */
-const electAtQuota = (state: State): State => {
-  const reached = Arr.sort(
-    Arr.filter(continuing(state), (id) => totalOf(state.totals, id) >= state.quota),
-    byTotalDescending(state),
+/**
+ * The `places` candidates of `reached` with the highest totals, highest first,
+ * settling a tie for the last place as every other tie is settled.
+ */
+const highest = (
+  state: State,
+  reached: ReadonlyArray<Choice.AlternativeId>,
+  places: number,
+): Effect.Effect<ReadonlyArray<Choice.AlternativeId>, TieBreak.TieUnresolved> => {
+  const sorted = Arr.sort(reached, byTotalDescending(state));
+  if (sorted.length <= places) {
+    return Effect.succeed(sorted);
+  }
+  const total = (id: Choice.AlternativeId) => totalOf(state.totals, id);
+  const last = Option.getOrElse(Option.map(Arr.get(sorted, places - 1), total), () => 0);
+  const fill = (
+    tied: ReadonlyArray<Choice.AlternativeId>,
+    chosen: ReadonlyArray<Choice.AlternativeId>,
+  ): Effect.Effect<ReadonlyArray<Choice.AlternativeId>, TieBreak.TieUnresolved> =>
+    chosen.length >= places || !Arr.isReadonlyArrayNonEmpty(tied)
+      ? Effect.succeed(chosen)
+      : breakTie(state, tied, Arr.max, { _tag: "Quota", count: state.counts.length }).pipe(
+          Effect.flatMap((next) =>
+            fill(
+              Arr.filter(tied, (id) => id !== next),
+              Arr.append(chosen, next),
+            ),
+          ),
+        );
+  const above = Arr.filter(sorted, (id) => total(id) > last);
+  const level = Arr.filter(sorted, (id) => total(id) === last);
+  // Everyone level with the last place fits: there is no tie to settle.
+  return above.length + level.length <= places
+    ? Effect.succeed(Arr.appendAll(above, level))
+    : fill(level, above);
+};
+
+/** Elects every continuing candidate at or above quota, highest total first, up to the vacancies. */
+const electAtQuota = (state: State): Effect.Effect<State, TieBreak.TieUnresolved> => {
+  const reached = Arr.filter(continuing(state), (id) => totalOf(state.totals, id) >= state.quota);
+  return Effect.map(highest(state, reached, state.seats - state.elected.length), (room) =>
+    Arr.isReadonlyArrayEmpty(room)
+      ? state
+      : {
+          ...markElected(state, room),
+          surpluses: Arr.appendAll(
+            state.surpluses,
+            Arr.filter(room, (id) => totalOf(state.totals, id) > state.quota),
+          ),
+        },
   );
-  const room = Arr.take(reached, state.seats - state.elected.length);
-  return Arr.isReadonlyArrayEmpty(room)
-    ? state
-    : {
-        ...markElected(state, room),
-        surpluses: Arr.appendAll(
-          state.surpluses,
-          Arr.filter(room, (id) => totalOf(state.totals, id) > state.quota),
-        ),
-      };
 };
 
 /** Papers moving together at one value. */
@@ -400,7 +545,7 @@ const transfer = (
   from: Option.Option<Choice.AlternativeId>,
   groups: ReadonlyArray<Group>,
   votes: number,
-): State => {
+): Effect.Effect<State, TieBreak.TieUnresolved> => {
   const moves = Arr.flatMap(groups, (group) =>
     Arr.map(route(state, group.papers).to, ([id, papers]) => ({
       id,
@@ -489,17 +634,14 @@ const distributeSurplus = (state: State): Effect.Effect<State, TieBreak.TieUnres
     const candidate =
       state.rules.surplusOrder === "ElectionOrder"
         ? Arr.headNonEmpty(pending)
-        : yield* extreme(
-            state,
-            pending,
-            (id) => totalOf(state.totals, id),
-            "highest",
-            `largest surplus at count ${state.counts.length}`,
-          );
+        : yield* extreme(state, pending, (id) => totalOf(state.totals, id), Arr.max, {
+            _tag: "SurplusOrder",
+            count: state.counts.length + 1,
+          });
     const rest = { ...state, surpluses: Arr.filter(pending, (id) => id !== candidate) };
     const surplus = totalOf(state.totals, candidate) - state.quota;
     const groups = surplusGroups(state, candidate, surplus);
-    return transfer(
+    return yield* transfer(
       rest,
       { _tag: "Surplus", candidate, transferValue: commonValue(groups) },
       Option.some(candidate),
@@ -518,8 +660,8 @@ const exclude = (state: State): Effect.Effect<State, TieBreak.TieUnresolved> =>
       state,
       candidates,
       (id) => totalOf(state.totals, id),
-      "lowest",
-      `exclusion at count ${state.counts.length + 1}`,
+      Arr.min,
+      { _tag: "Exclusion", count: state.counts.length + 1 },
     );
     const excluded: State = {
       ...state,
@@ -549,22 +691,25 @@ const exclude = (state: State): Effect.Effect<State, TieBreak.TieUnresolved> =>
     const counts: ReadonlyArray<ReadonlyArray<Group>> = Arr.isReadonlyArrayEmpty(byValue)
       ? [[]]
       : byValue;
-    return Arr.reduce(counts, excluded, (current, groups) =>
-      current.elected.length >= current.seats
-        ? current
-        : transfer(
-            current,
-            { _tag: "Exclusion", candidate, transferValue: commonValue(groups) },
-            Option.some(candidate),
-            groups,
-            Arr.reduce(
-              Arr.filter(parcels, (parcel) =>
-                Arr.some(groups, (group) => Rational.equals(group.value, parcel.value)),
+    return yield* Effect.reduce(
+      counts,
+      () => excluded,
+      (current: State, groups) =>
+        current.elected.length >= current.seats
+          ? Effect.succeed(current)
+          : transfer(
+              current,
+              { _tag: "Exclusion", candidate, transferValue: commonValue(groups) },
+              Option.some(candidate),
+              groups,
+              Arr.reduce(
+                Arr.filter(parcels, (parcel) =>
+                  Arr.some(groups, (group) => Rational.equals(group.value, parcel.value)),
+                ),
+                0,
+                (sum, parcel) => sum + parcel.votes,
               ),
-              0,
-              (sum, parcel) => sum + parcel.votes,
             ),
-          ),
     );
   });
 
@@ -613,45 +758,65 @@ const defaults: Required<Rules> = {
   minimumPreferences: 1,
 };
 
-interface Prepared {
+interface Prepared<B> {
   readonly ids: ReadonlyArray<Choice.AlternativeId>;
-  readonly formal: ReadonlyArray<Ballot>;
+  readonly formal: ReadonlyArray<B>;
   readonly informal: number;
 }
 
+/** What of a ballot counts among the known candidates, or `None` when the ballot is informal. */
+type Formality<B> = (ballot: B, known: HashSet.HashSet<Choice.AlternativeId>) => Option.Option<B>;
+
+const ranked =
+  (minimumPreferences: number): Formality<Ballot> =>
+  (ballot, known) =>
+    Option.liftPredicate(
+      preferencesAmong(ballot, known),
+      (preferences) => preferences.length >= minimumPreferences,
+    );
+
+const approved: Formality<ApprovalBallot> = (ballot, known) =>
+  Option.liftPredicate(
+    HashSet.intersection(ballot, known),
+    (approvals) => !HashSet.isEmpty(approvals),
+  );
+
 /** Validates `election` and sorts `ballots` into formal and informal. */
-const prepare = (
+const prepare = <B>(
   election: Election,
-  ballots: ReadonlyArray<Ballot>,
-  minimumPreferences: number,
-): Effect.Effect<Prepared, InvalidElection> => {
+  ballots: ReadonlyArray<B>,
+  formality: Formality<B>,
+): Effect.Effect<Prepared<B>, InvalidElection> => {
+  const { seats } = election;
   const ids = Arr.map(election.candidates, (candidate) => candidate.id);
-  if (!Number.isInteger(election.seats) || election.seats < 1) {
-    return Effect.fail(new InvalidElection({ reason: "seats must be a positive integer" }));
+  const known = HashSet.fromIterable(ids);
+  if (!isPositiveInteger(seats)) {
+    return invalid({ _tag: "InvalidSeats", seats });
   }
-  if (Arr.dedupe(ids).length !== ids.length) {
-    return Effect.fail(new InvalidElection({ reason: "candidate identifiers must be unique" }));
+  const repeated = Arr.findFirst(ids, (id, index) => ids.indexOf(id) !== index);
+  if (Option.isSome(repeated)) {
+    return invalid({ _tag: "DuplicateCandidate", id: repeated.value });
   }
-  if (ids.length < election.seats) {
-    return Effect.fail(new InvalidElection({ reason: "there are fewer candidates than seats" }));
+  if (ids.length < seats) {
+    return invalid({ _tag: "TooFewCandidates", candidates: ids.length, seats });
   }
-  const minimum = Math.max(1, minimumPreferences);
-  const valid = Arr.map(ballots, (ballot) => validPreferences(ballot, ids));
-  const formal = Arr.filter(valid, (ballot) => ballot.length >= minimum);
-  return Effect.succeed({ ids, formal, informal: valid.length - formal.length });
+  const formal = Arr.getSomes(Arr.map(ballots, (ballot) => formality(ballot, known)));
+  return Effect.succeed({ ids, formal, informal: ballots.length - formal.length });
 };
 
 const initialState = (
   election: Election,
   rules: Required<Rules>,
-  prepared: Prepared,
+  prepared: Prepared<unknown>,
   quota: number,
 ): State => ({
   rules,
   seats: election.seats,
   quota,
   order: prepared.ids,
-  status: R.fromEntries(Arr.map(prepared.ids, (id) => [id, continuingStatus] as const)),
+  status: R.fromEntries(
+    Arr.map(prepared.ids, (id): [Choice.AlternativeId, Status] => [id, "continuing"]),
+  ),
   parcels: {},
   totals: R.fromEntries(Arr.map(prepared.ids, (id) => [id, 0] as const)),
   setAside: 0,
@@ -661,7 +826,10 @@ const initialState = (
   counts: [],
 });
 
-const firstPreferences = (state: State, formal: ReadonlyArray<Ballot>): State =>
+const firstPreferences = (
+  state: State,
+  formal: ReadonlyArray<Ballot>,
+): Effect.Effect<State, TieBreak.TieUnresolved> =>
   transfer(
     state,
     { _tag: "FirstPreferences" },
@@ -670,7 +838,7 @@ const firstPreferences = (state: State, formal: ReadonlyArray<Ballot>): State =>
     formal.length,
   );
 
-const declare = (prepared: Prepared, final: State): Result => ({
+const declare = (prepared: Prepared<unknown>, final: State): Result => ({
   formal: prepared.formal.length,
   informal: prepared.informal,
   quota: final.quota,
@@ -681,7 +849,8 @@ const declare = (prepared: Prepared, final: State): Result => ({
 
 /**
  * Counts `ballots` for `election` by single transferable vote under `rules`.
- * With one seat this is instant-runoff voting.
+ * With one seat this is instant-runoff voting. With no formal ballots every
+ * candidate ties on nothing, so the tie rule decides who is elected.
  *
  * Fails with {@link InvalidElection} when the election cannot be counted, and
  * with {@link TieBreak.TieUnresolved} when a tie reaches a tie rule that
@@ -708,9 +877,16 @@ export const stv = (
 ): Effect.Effect<Result, InvalidElection | TieBreak.TieUnresolved> =>
   Effect.gen(function* () {
     const resolved: Required<Rules> = { ...defaults, ...rules };
-    const prepared = yield* prepare(election, ballots, resolved.minimumPreferences);
+    const { minimumPreferences } = resolved;
+    if (!isPositiveInteger(minimumPreferences)) {
+      return yield* invalid({ _tag: "InvalidMinimumPreferences", minimumPreferences });
+    }
+    const prepared = yield* prepare(election, ballots, ranked(minimumPreferences));
     const quota = resolved.quota(prepared.formal.length, election.seats);
-    const first = firstPreferences(
+    if (!isPositiveInteger(quota)) {
+      return yield* invalid({ _tag: "InvalidQuota", quota });
+    }
+    const first = yield* firstPreferences(
       initialState(election, resolved, prepared, quota),
       prepared.formal,
     );
@@ -723,27 +899,26 @@ export const stv = (
  * result has no quota (its `quota` is 0), and its one count shows the scores.
  */
 const scored =
-  (
+  <B>(
     name: string,
+    formality: Formality<B>,
     points: (
-      ballot: Ballot,
+      ballot: B,
       candidates: number,
     ) => ReadonlyArray<readonly [Choice.AlternativeId, number]>,
-  ): Method =>
+  ): Method<B> =>
   (election, ballots) =>
     Effect.gen(function* () {
-      const prepared = yield* prepare(election, ballots, 1);
-      const awarded = Arr.flatMap(prepared.formal, (ballot) => points(ballot, prepared.ids.length));
-      const totals = R.fromEntries(
-        Arr.map(
-          prepared.ids,
-          (id) =>
-            [
-              id,
-              Arr.reduce(awarded, 0, (sum, [to, value]) => (to === id ? sum + value : sum)),
-            ] as const,
-        ),
+      const prepared = yield* prepare(election, ballots, formality);
+      const sums = MutableHashMap.fromIterable(
+        Arr.map(prepared.ids, (id): readonly [Choice.AlternativeId, number] => [id, 0]),
       );
+      Arr.forEach(prepared.formal, (ballot) => {
+        Arr.forEach(points(ballot, prepared.ids.length), ([id, value]) => {
+          MutableHashMap.modify(sums, id, (total) => total + value);
+        });
+      });
+      const totals = R.fromEntries(sums);
       const counted: State = {
         ...initialState(election, defaults, prepared, 0),
         totals,
@@ -762,13 +937,10 @@ const scored =
         const candidates = continuing(state);
         return state.elected.length >= state.seats || !Arr.isReadonlyArrayNonEmpty(candidates)
           ? Effect.succeed(state)
-          : extreme(
-              state,
-              candidates,
-              (id) => totalOf(state.totals, id),
-              "highest",
-              `${name}: most points for a seat`,
-            ).pipe(Effect.flatMap((id) => elect(markElected(state, [id]))));
+          : extreme(state, candidates, (id) => totalOf(state.totals, id), Arr.max, {
+              _tag: "Seat",
+              method: name,
+            }).pipe(Effect.flatMap((id) => elect(markElected(state, [id]))));
       };
       const final = yield* elect(counted);
       return declare(prepared, { ...final, excluded: continuing(final) });
@@ -781,7 +953,7 @@ const scored =
  *
  * @since 0.1.0
  */
-export const plurality: Method = scored("plurality", (ballot) =>
+export const plurality: Method = scored("plurality", ranked(1), (ballot) =>
   Arr.fromOption(Option.map(Arr.head(ballot), (first) => [first, 1] as const)),
 );
 
@@ -794,16 +966,16 @@ export const plurality: Method = scored("plurality", (ballot) =>
 export const firstPastThePost: Method = (election, ballots) =>
   election.seats === 1
     ? plurality(election, ballots)
-    : Effect.fail(new InvalidElection({ reason: "first past the post fills a single seat" }));
+    : invalid({ _tag: "NotSingleSeat", method: "first past the post", seats: election.seats });
 
 /**
- * Approval voting: each ballot lists the candidates it approves of, in any
- * order, and each gets one point. The `seats` most approved are elected.
+ * Approval voting: each {@link ApprovalBallot} gives one point to every known
+ * candidate it approves of. The `seats` most approved are elected.
  *
  * @since 0.1.0
  */
-export const approval: Method = scored("approval", (ballot) =>
-  Arr.map(ballot, (id) => [id, 1] as const),
+export const approval: Method<ApprovalBallot> = scored("approval", approved, (ballot) =>
+  Arr.map(Arr.fromIterable(ballot), (id) => [id, 1] as const),
 );
 
 /**
@@ -813,7 +985,7 @@ export const approval: Method = scored("approval", (ballot) =>
  *
  * @since 0.1.0
  */
-export const borda: Method = scored("borda", (ballot, candidates) =>
+export const borda: Method = scored("borda", ranked(1), (ballot, candidates) =>
   Arr.map(ballot, (id, index) => [id, candidates - 1 - index] as const),
 );
 
@@ -829,17 +1001,17 @@ export const instantRunoff =
   (election, ballots) =>
     election.seats === 1
       ? stv(election, ballots, rules)
-      : Effect.fail(new InvalidElection({ reason: "instant runoff fills a single seat" }));
+      : invalid({ _tag: "NotSingleSeat", method: "instant runoff", seats: election.seats });
 
 /**
- * A counting method: {@link stv} with some rules, {@link plurality},
- * {@link approval}, {@link borda}, or your own.
+ * A counting method for ballots of type `B`: {@link stv} with some rules,
+ * {@link plurality}, {@link approval}, {@link borda}, or your own.
  *
  * @since 0.1.0
  */
-export type Method = (
+export type Method<in B = Ballot> = (
   election: Election,
-  ballots: ReadonlyArray<Ballot>,
+  ballots: ReadonlyArray<B>,
 ) => Effect.Effect<Result, InvalidElection | TieBreak.TieUnresolved>;
 
 /**
@@ -849,8 +1021,16 @@ export type Method = (
  *
  * @since 0.1.0
  */
-export const mechanism = (
+export function mechanism(
   election: Election,
-  method: Method = (e, b) => stv(e, b),
-): Choice.Mechanism<Ballot, Result, InvalidElection | TieBreak.TieUnresolved> =>
-  Choice.mechanism("Vote", (ballots) => method(election, ballots));
+): Choice.Mechanism<Ballot, Result, InvalidElection | TieBreak.TieUnresolved>;
+export function mechanism<B>(
+  election: Election,
+  method: Method<B>,
+): Choice.Mechanism<B, Result, InvalidElection | TieBreak.TieUnresolved>;
+export function mechanism(
+  election: Election,
+  method: Method = stv,
+): Choice.Mechanism<Ballot, Result, InvalidElection | TieBreak.TieUnresolved> {
+  return Choice.mechanism("Vote", (ballots) => method(election, ballots));
+}

@@ -6,10 +6,16 @@ import { describe, expect } from "vite-plus/test";
 import { Choice, Draft } from "@thomasfosterau/effect-choice";
 import * as AflDraft from "../../examples/afl-draft.ts";
 
-const [A, B, C, D, E, F, G, H, I, J] = Arr.map(
-  ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"],
-  Choice.ActorId,
-);
+const A = Choice.ActorId("A");
+const B = Choice.ActorId("B");
+const C = Choice.ActorId("C");
+const D = Choice.ActorId("D");
+const E = Choice.ActorId("E");
+const F = Choice.ActorId("F");
+const G = Choice.ActorId("G");
+const H = Choice.ActorId("H");
+const I = Choice.ActorId("I");
+const J = Choice.ActorId("J");
 const players = Arr.map(Arr.range(1, 50), (n) => Choice.AlternativeId(`p${n}`));
 const player = (n: number) => Choice.AlternativeId(`p${n}`);
 
@@ -35,11 +41,11 @@ describe("draftOrder", () => {
   it.effect("rejects an inconsistent season", () =>
     Effect.gen(function* () {
       const twice = yield* Effect.flip(AflDraft.draftOrder({ ...season, semiFinalLosers: [D, F] }));
-      expect(twice._tag).toBe("InvalidDraft");
+      expect(twice._tag).toBe("InvalidAflDraft");
       const missing = yield* Effect.flip(
         AflDraft.draftOrder({ ...season, ladder: Arr.drop(season.ladder, 1) }),
       );
-      expect(missing._tag).toBe("InvalidDraft");
+      expect(missing._tag).toBe("InvalidAflDraft");
     }),
   );
 });
@@ -219,10 +225,10 @@ describe("run", () => {
         { concurrency: 1 },
       );
       expect(Arr.map(errors, (error) => error._tag)).toEqual([
+        "InvalidAflDraft",
         "InvalidDraft",
         "InvalidDraft",
-        "InvalidDraft",
-        "InvalidDraft",
+        "InvalidAflDraft",
       ]);
     }),
   );

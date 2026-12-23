@@ -1,23 +1,75 @@
 import { it } from "@effect/vitest";
 import * as Arr from "effect/Array";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Random from "effect/Random";
 import { describe, expect } from "vite-plus/test";
 import { TieBreak } from "../src/index.ts";
 
+const context: TieBreak.TieContext = { _tag: "Other", description: "a test tie" };
+
+describe("TieUnresolved", () => {
+  it("says in words what the tie was about", () => {
+    const contexts: ReadonlyArray<TieBreak.TieContext> = [
+      { _tag: "Exclusion", count: 7 },
+      { _tag: "SurplusOrder", count: 3 },
+      { _tag: "Quota", count: 1 },
+      { _tag: "Seat", method: "borda" },
+      { _tag: "ProRataRounding", price: 4 },
+      { _tag: "Rationing", price: 4 },
+      { _tag: "DutchTakes", price: 90 },
+      { _tag: "EnglishAllOut", price: 80 },
+    ];
+    expect(
+      Arr.map(
+        contexts,
+        (about) => new TieBreak.TieUnresolved({ context: about, tied: [] }).message,
+      ),
+    ).toEqual([
+      "0 tied: exclusion at count 7",
+      "0 tied: largest surplus at count 3",
+      "0 tied: more candidates at quota than vacancies at count 1",
+      "0 tied: most points for a seat under borda",
+      "0 tied: rounding at the marginal price 4",
+      "0 tied: rationing at the marginal price 4",
+      "0 tied: takes at 90",
+      "0 tied: all out at 80",
+    ]);
+  });
+});
+
 describe("choose", () => {
   it.effect("needs no rule for a single value", () =>
     Effect.gen(function* () {
-      const only = yield* TieBreak.choose(["a"], "test").pipe(
+      const only = yield* TieBreak.choose(["a"], context).pipe(
         Effect.provideService(TieBreak.TieBreak, TieBreak.refuse),
       );
       expect(only).toBe("a");
     }),
   );
 
-  it.effect("draws lots by default, reproducibly under a seed", () =>
+  it.effect("draws lots from the secure source by default, whatever the seed", () =>
     Effect.gen(function* () {
-      const draw = TieBreak.choose(["a", "b", "c", "d"], "test");
+      const draw = TieBreak.choose(["a", "b", "c", "d"], context).pipe(Random.withSeed(1));
+      // 64 draws of one value have a chance of 4^-63.
+      const drawn = yield* Effect.forEach(Arr.range(1, 64), () => draw, { concurrency: 1 });
+      expect(Arr.dedupe(drawn).length).toBeGreaterThan(1);
+      // Zero bytes always draw the first value.
+      const zeros = yield* draw.pipe(
+        Effect.provideService(
+          SecureRandom.SecureRandom,
+          SecureRandom.make((size) => new Uint8Array(size)),
+        ),
+      );
+      expect(zeros).toBe("a");
+    }),
+  );
+
+  it.effect("draws seeded lots reproducibly under a seed", () =>
+    Effect.gen(function* () {
+      const draw = TieBreak.choose(["a", "b", "c", "d"], context).pipe(
+        Effect.provideService(TieBreak.TieBreak, TieBreak.seededLot),
+      );
       const once = yield* Effect.forEach(
         [1, 2, 3, 4, 5, 6],
         (seed) => draw.pipe(Random.withSeed(seed)),
@@ -35,15 +87,16 @@ describe("choose", () => {
 
   it.effect("takes the first value, or refuses, when told to", () =>
     Effect.gen(function* () {
-      const first = yield* TieBreak.choose(["a", "b"], "test").pipe(
+      const first = yield* TieBreak.choose(["a", "b"], context).pipe(
         Effect.provideService(TieBreak.TieBreak, TieBreak.first),
       );
       expect(first).toBe("a");
-      const refused = yield* TieBreak.choose(["a", "b"], "a test tie").pipe(
+      const refused = yield* TieBreak.choose(["a", "b"], context).pipe(
         Effect.provideService(TieBreak.TieBreak, TieBreak.refuse),
         Effect.flip,
       );
-      expect(refused).toMatchObject({ _tag: "TieUnresolved", reason: "a test tie", tied: 2 });
+      expect(refused).toMatchObject({ context, tied: ["a", "b"] });
+      expect(refused.message).toBe("2 tied: a test tie");
     }),
   );
 });

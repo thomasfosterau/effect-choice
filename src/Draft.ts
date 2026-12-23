@@ -23,6 +23,7 @@
 import * as Arr from "effect/Array";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
@@ -31,11 +32,12 @@ import * as Choice from "./Choice.ts";
 // --- Picks -------------------------------------------------------------------
 
 /**
- * A pick, which keeps its identity as it moves through the order.
+ * A pick, which keeps its identity as it moves through the order. `Kind` is
+ * the kinds of pick the draft has; name them to have a misspelt one rejected.
  *
  * @since 0.1.0
  */
-export interface Pick {
+export interface Pick<out Kind extends string = string> {
   /** The round the pick belongs to. */
   readonly round: number;
   /** The team the pick was first allotted to. */
@@ -43,27 +45,43 @@ export interface Pick {
   /** The team that holds the pick. */
   readonly team: Choice.ActorId;
   /** What kind of pick it is, such as `"Regular"` or `"Priority"`. */
-  readonly kind: string;
+  readonly kind: Kind;
 }
 
+/** The rounds from 1 to `rounds`, rounded down, and at least one. */
+const roundsTo = (rounds: number) => Arr.range(1, Math.max(1, Math.floor(rounds)));
+
 /**
- * The same `order` of teams in every one of `rounds` rounds.
+ * The same `order` of teams in every one of `rounds` rounds. `rounds` is
+ * rounded down, and there is always at least one.
  *
  * @since 0.1.0
  */
-export const linear = (order: ReadonlyArray<Choice.ActorId>, rounds: number): ReadonlyArray<Pick> =>
-  Arr.flatMap(Arr.range(1, Math.max(1, rounds)), (round) =>
-    Arr.map(order, (team): Pick => ({ round, originalTeam: team, team, kind: "Regular" })),
+export const linear = (
+  order: ReadonlyArray<Choice.ActorId>,
+  rounds: number,
+): ReadonlyArray<Pick<"Regular">> =>
+  Arr.flatMap(roundsTo(rounds), (round) =>
+    Arr.map(order, (team): Pick<"Regular"> => ({
+      round,
+      originalTeam: team,
+      team,
+      kind: "Regular",
+    })),
   );
 
 /**
  * `order` in odd rounds and its reverse in even rounds, for `rounds` rounds.
+ * `rounds` is rounded down, and there is always at least one.
  *
  * @since 0.1.0
  */
-export const snake = (order: ReadonlyArray<Choice.ActorId>, rounds: number): ReadonlyArray<Pick> =>
-  Arr.flatMap(Arr.range(1, Math.max(1, rounds)), (round) =>
-    Arr.map(round % 2 === 1 ? order : Arr.reverse(order), (team): Pick => ({
+export const snake = (
+  order: ReadonlyArray<Choice.ActorId>,
+  rounds: number,
+): ReadonlyArray<Pick<"Regular">> =>
+  Arr.flatMap(roundsTo(rounds), (round) =>
+    Arr.map(round % 2 === 1 ? order : Arr.reverse(order), (team): Pick<"Regular"> => ({
       round,
       originalTeam: team,
       team,
@@ -77,15 +95,67 @@ export const snake = (order: ReadonlyArray<Choice.ActorId>, rounds: number): Rea
  *
  * @since 0.1.0
  */
-export const insert = (
-  picks: ReadonlyArray<Pick>,
+export const insert = <Kind extends string, Inserted extends string>(
+  picks: ReadonlyArray<Pick<Kind>>,
   index: number,
-  inserted: ReadonlyArray<Pick>,
-): ReadonlyArray<Pick> => [...Arr.take(picks, index), ...inserted, ...Arr.drop(picks, index)];
+  inserted: ReadonlyArray<Pick<Inserted>>,
+): ReadonlyArray<Pick<Kind | Inserted>> => [
+  ...Arr.take(picks, index),
+  ...inserted,
+  ...Arr.drop(picks, index),
+];
+
+/** An `ActorId` in an error. */
+const actorId = Schema.String.pipe(
+  Schema.fromBrand("@thomasfosterau/effect-choice/ActorId", Choice.ActorId),
+);
+
+/** An `AlternativeId` in an error. */
+const alternativeId = Schema.String.pipe(
+  Schema.fromBrand("@thomasfosterau/effect-choice/AlternativeId", Choice.AlternativeId),
+);
 
 /**
- * A draft that cannot be run: a pick traded that does not exist, a claimed
- * player not in the pool.
+ * Why a draft cannot be run.
+ *
+ * - `NoSuchPick`: no pick matches the one to trade to `team`.
+ * - `UnknownPlayer`: a claimed player is not in the pool.
+ * - `DuplicateClaim`: a player is claimed twice.
+ *
+ * @since 0.1.0
+ */
+export const InvalidDraftReason = Schema.Union([
+  Schema.TaggedStruct("NoSuchPick", {
+    /** The team the pick was to go to. */
+    team: actorId,
+  }),
+  Schema.TaggedStruct("UnknownPlayer", {
+    /** The claimed player. */
+    player: alternativeId,
+  }),
+  Schema.TaggedStruct("DuplicateClaim", {
+    /** The player claimed twice. */
+    player: alternativeId,
+  }),
+]);
+
+/**
+ * Why a draft cannot be run: the type of
+ * {@link InvalidDraftReason}.
+ *
+ * @since 0.1.0
+ */
+export type InvalidDraftReason = typeof InvalidDraftReason.Type;
+
+const describeInvalidDraft = Match.typeTags<InvalidDraftReason, string>()({
+  NoSuchPick: ({ team }) => `no such pick to trade to ${team}`,
+  UnknownPlayer: ({ player }) => `claimed player ${player} is not in the pool`,
+  DuplicateClaim: ({ player }) => `player ${player} is claimed twice`,
+});
+
+/**
+ * A draft that cannot be run, with a tagged
+ * {@link InvalidDraftReason} that `Effect.catchReason` can handle.
  *
  * @since 0.1.0
  */
@@ -94,8 +164,13 @@ export class InvalidDraft extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("InvalidDraft", {
   /** Why the draft cannot be run. */
-  reason: Schema.String,
-}) {}
+  reason: InvalidDraftReason,
+}) {
+  /** The reason in words. */
+  override get message(): string {
+    return describeInvalidDraft(this.reason);
+  }
+}
 
 /**
  * `picks` with the first pick matching `which` handed to `team`. Fails with
@@ -103,31 +178,32 @@ export class InvalidDraft extends Schema.TaggedError<
  *
  * @since 0.1.0
  */
-export const trade = (
-  picks: ReadonlyArray<Pick>,
-  which: (pick: Pick) => boolean,
+export const trade = <Kind extends string>(
+  picks: ReadonlyArray<Pick<Kind>>,
+  which: (pick: Pick<Kind>) => boolean,
   team: Choice.ActorId,
-): Effect.Effect<ReadonlyArray<Pick>, InvalidDraft> =>
+): Effect.Effect<ReadonlyArray<Pick<Kind>>, InvalidDraft> =>
   Option.match(Arr.findFirstIndex(picks, which), {
-    onNone: () => Effect.fail(new InvalidDraft({ reason: `no such pick to trade to ${team}` })),
+    onNone: () => Effect.fail(new InvalidDraft({ reason: { _tag: "NoSuchPick", team } })),
     onSome: (i) =>
-      Effect.succeed(Arr.map(picks, (pick, j): Pick => (j === i ? { ...pick, team } : pick))),
+      Effect.succeed(Arr.map(picks, (pick, j): Pick<Kind> => (j === i ? { ...pick, team } : pick))),
   });
 
 // --- Claims and matching -----------------------------------------------------
 
 /**
  * A team's claim on a player, which lets it match other teams' bids for them.
+ * `Kind` is the kinds of claim the draft has, as for a {@link Pick}.
  *
  * @since 0.1.0
  */
-export interface Claim {
+export interface Claim<out Kind extends string = string> {
   /** The claimed player. */
   readonly player: Choice.AlternativeId;
   /** The claiming team. */
   readonly team: Choice.ActorId;
   /** The kind of claim, such as `"Academy"`. */
-  readonly kind: string;
+  readonly kind: Kind;
 }
 
 /**
@@ -418,8 +494,44 @@ export type Response = Data.TaggedEnum<{
 export const Response = Data.taggedEnum<Response>();
 
 /**
- * An answer the draft's rules do not allow: an unavailable player, a match
- * with no bid to match.
+ * Why a draft does not allow an answer.
+ *
+ * - `PlayerUnavailable`: the player selected is not available.
+ * - `BidPending`: another team has bid on a player the team claims, and the
+ *   team must match or decline before anything else.
+ * - `NoBid`: there is no bid to match or decline.
+ *
+ * @since 0.1.0
+ */
+export const InvalidResponseReason = Schema.Union([
+  Schema.TaggedStruct("PlayerUnavailable", {
+    /** The player selected. */
+    player: alternativeId,
+  }),
+  Schema.TaggedStruct("BidPending", {
+    /** The claimed player bid on. */
+    player: alternativeId,
+  }),
+  Schema.TaggedStruct("NoBid", {}),
+]);
+
+/**
+ * Why a draft does not allow an answer: the type of
+ * {@link InvalidResponseReason}.
+ *
+ * @since 0.1.0
+ */
+export type InvalidResponseReason = typeof InvalidResponseReason.Type;
+
+const describeInvalidResponse = Match.typeTags<InvalidResponseReason, string>()({
+  PlayerUnavailable: ({ player }) => `player ${player} is not available`,
+  BidPending: ({ player }) => `a bid on claimed player ${player} awaits a match or decline`,
+  NoBid: () => "there is no bid to match or decline",
+});
+
+/**
+ * An answer the draft's rules do not allow, with a tagged
+ * {@link InvalidResponseReason} that `Effect.catchReason` can handle.
  *
  * @since 0.1.0
  */
@@ -428,10 +540,15 @@ export class InvalidResponse extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("InvalidResponse", {
   /** The team that answered. */
-  team: Schema.String,
+  team: actorId,
   /** Why the answer is not allowed. */
-  reason: Schema.String,
-}) {}
+  reason: InvalidResponseReason,
+}) {
+  /** The reason in words. */
+  override get message(): string {
+    return `team ${this.team}: ${describeInvalidResponse(this.reason)}`;
+  }
+}
 
 /**
  * A player drafted.
@@ -519,11 +636,18 @@ const laterPicks = (state: State): ReadonlyArray<NumberedPick> =>
  */
 export const start = (draft: Draft): Effect.Effect<State, InvalidDraft> => {
   const claims = draft.claims ?? [];
-  if (!Arr.every(claims, (claim) => Arr.contains(draft.players, claim.player))) {
-    return Effect.fail(new InvalidDraft({ reason: "every claimed player must be in the pool" }));
+  const claimed = Arr.map(claims, (claim) => claim.player);
+  const unknown = Arr.findFirst(claimed, (player) => !Arr.contains(draft.players, player));
+  if (Option.isSome(unknown)) {
+    return Effect.fail(
+      new InvalidDraft({ reason: { _tag: "UnknownPlayer", player: unknown.value } }),
+    );
   }
-  if (Arr.dedupe(Arr.map(claims, (claim) => claim.player)).length !== claims.length) {
-    return Effect.fail(new InvalidDraft({ reason: "a player is claimed twice" }));
+  const repeated = Arr.findFirst(claimed, (player, index) => claimed.indexOf(player) !== index);
+  if (Option.isSome(repeated)) {
+    return Effect.fail(
+      new InvalidDraft({ reason: { _tag: "DuplicateClaim", player: repeated.value } }),
+    );
   }
   return Effect.succeed({
     draft,
@@ -553,7 +677,7 @@ const select = (
   }),
 });
 
-const invalid = (team: Choice.ActorId, reason: string) =>
+const invalid = (team: Choice.ActorId, reason: InvalidResponseReason) =>
   Effect.fail(new InvalidResponse({ team, reason }));
 
 /** The claiming team takes the player at the bid's pick and pays for it. */
@@ -589,10 +713,8 @@ const respondToBid = (
         picks: Arr.drop(state.picks, 1),
         bid: Option.none(),
       }),
-    Select: () =>
-      invalid(bid.claim.team, "a bid on the team's claimed player awaits a match or decline"),
-    Pass: () =>
-      invalid(bid.claim.team, "a bid on the team's claimed player awaits a match or decline"),
+    Select: () => invalid(bid.claim.team, { _tag: "BidPending", player: bid.player }),
+    Pass: () => invalid(bid.claim.team, { _tag: "BidPending", player: bid.player }),
   });
 
 const respondOnTheClock = (
@@ -603,7 +725,7 @@ const respondOnTheClock = (
   Response.$match(response, {
     Select: ({ player }) => {
       if (!Arr.contains(state.available, player)) {
-        return invalid(pick.team, `player ${player} is not available`);
+        return invalid(pick.team, { _tag: "PlayerUnavailable", player });
       }
       const claim = Arr.findFirst(
         state.draft.claims ?? [],
@@ -631,8 +753,8 @@ const respondOnTheClock = (
         ...state,
         picks: Arr.filter(state.picks, (p) => p.team !== pick.team),
       }),
-    Match: () => invalid(pick.team, "there is no bid to match or decline"),
-    Decline: () => invalid(pick.team, "there is no bid to match or decline"),
+    Match: () => invalid(pick.team, { _tag: "NoBid" }),
+    Decline: () => invalid(pick.team, { _tag: "NoBid" }),
   });
 
 /**

@@ -5,7 +5,9 @@ import * as Option from "effect/Option";
 import { describe, expect } from "vite-plus/test";
 import { Choice, Draft } from "../src/index.ts";
 
-const [X, Y, Z] = Arr.map(["X", "Y", "Z"], Choice.ActorId);
+const X = Choice.ActorId("X");
+const Y = Choice.ActorId("Y");
+const Z = Choice.ActorId("Z");
 const players = Arr.map(Arr.range(1, 6), (n) => Choice.AlternativeId(`p${n}`));
 const player = (n: number) => Choice.AlternativeId(`p${n}`);
 const teams = (picks: ReadonlyArray<Draft.Pick>) => Arr.map(picks, (pick) => pick.team);
@@ -24,6 +26,11 @@ describe("orders", () => {
     expect(Arr.map(picks, (pick) => pick.round)).toEqual([1, 1, 1, 2, 2, 2, 3, 3, 3]);
   });
 
+  it("rounds the number of rounds down, to at least one", () => {
+    expect(teams(Draft.linear([X, Y], 1.9))).toEqual([X, Y]);
+    expect(teams(Draft.snake([X, Y], 0))).toEqual([X, Y]);
+  });
+
   it("inserts picks before an index, or at the end past it", () => {
     const extra: Draft.Pick = { round: 1, originalTeam: Z, team: Z, kind: "Priority" };
     expect(teams(Draft.insert(Draft.linear([X, Y], 1), 1, [extra]))).toEqual([X, Z, Y]);
@@ -40,7 +47,7 @@ describe("orders", () => {
       expect(teams(picks)).toEqual([X, Y, Z, Z, Y, Z]);
       expect(picks[5]?.originalTeam).toBe(X);
       const missing = yield* Effect.flip(Draft.trade(picks, (pick) => pick.round === 3, Z));
-      expect(missing._tag).toBe("InvalidDraft");
+      expect(missing.reason).toEqual({ _tag: "NoSuchPick", team: Z });
     }),
   );
 });
@@ -154,11 +161,26 @@ describe("run", () => {
           Effect.succeed(Draft.Response.Select({ player: Choice.AlternativeId("nobody") })),
         ),
       );
-      expect(unavailable).toMatchObject({ _tag: "InvalidResponse", team: X });
+      expect(unavailable).toMatchObject({
+        team: X,
+        reason: { _tag: "PlayerUnavailable", player: "nobody" },
+      });
       const noBid = yield* Effect.flip(
         Draft.run(draft, () => Effect.succeed(Draft.Response.Match())),
       );
-      expect(noBid._tag).toBe("InvalidResponse");
+      expect(noBid).toMatchObject({ reason: { _tag: "NoBid" } });
+      // X bids on the player Z claims; Z must answer the bid, not pass.
+      const pending = yield* Effect.flip(
+        Draft.run(claimed, (turn) =>
+          Effect.succeed(
+            turn.actor === X ? Draft.Response.Select({ player: player(1) }) : Draft.Response.Pass(),
+          ),
+        ),
+      );
+      expect(pending).toMatchObject({
+        team: Z,
+        reason: { _tag: "BidPending", player: player(1) },
+      });
       const notInPool = yield* Effect.flip(
         Draft.run(
           {
@@ -168,7 +190,7 @@ describe("run", () => {
           bestAvailable,
         ),
       );
-      expect(notInPool._tag).toBe("InvalidDraft");
+      expect(notInPool).toMatchObject({ reason: { _tag: "UnknownPlayer", player: "nobody" } });
       const twice = yield* Effect.flip(
         Draft.run(
           {
@@ -181,7 +203,34 @@ describe("run", () => {
           bestAvailable,
         ),
       );
-      expect(twice._tag).toBe("InvalidDraft");
+      expect(twice).toMatchObject({ reason: { _tag: "DuplicateClaim", player: player(1) } });
     }),
   );
+});
+
+describe("errors", () => {
+  it("say in words what is wrong", () => {
+    const drafts: ReadonlyArray<Draft.InvalidDraftReason> = [
+      { _tag: "NoSuchPick", team: X },
+      { _tag: "UnknownPlayer", player: player(9) },
+      { _tag: "DuplicateClaim", player: player(1) },
+    ];
+    expect(Arr.map(drafts, (reason) => new Draft.InvalidDraft({ reason }).message)).toEqual([
+      "no such pick to trade to X",
+      "claimed player p9 is not in the pool",
+      "player p1 is claimed twice",
+    ]);
+    const answers: ReadonlyArray<Draft.InvalidResponseReason> = [
+      { _tag: "PlayerUnavailable", player: player(1) },
+      { _tag: "BidPending", player: player(1) },
+      { _tag: "NoBid" },
+    ];
+    expect(
+      Arr.map(answers, (reason) => new Draft.InvalidResponse({ team: X, reason }).message),
+    ).toEqual([
+      "team X: player p1 is not available",
+      "team X: a bid on claimed player p1 awaits a match or decline",
+      "team X: there is no bid to match or decline",
+    ]);
+  });
 });

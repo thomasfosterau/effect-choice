@@ -20,7 +20,7 @@ Every mechanism here has the same three parts. **Actors** (voters, bidders, club
 - A sealed `Choice.Mechanism` takes every actor's choice at once: a ballot box or a tender.
 - A sequential `Choice.Protocol` asks one actor at a time, and each answer changes what the next actor is asked: a draft or a clock auction.
 - On the actors' side, a `Choice.Agent` answers a question. It can be a strategy, a script, a UI or a remote service.
-- If a mechanism's own rules can't settle a tie, it asks the `TieBreak` rule in context. That rule draws lots by default and can be seeded, set to take the first, or set to refuse.
+- If a mechanism's own rules can't settle a tie, it asks the `TieBreak` rule in context. That rule draws lots from a cryptographically secure source by default, and can be set to a repeatable seeded draw, to take the first, or to refuse.
 
 ## Example
 
@@ -70,7 +70,7 @@ Every namespace is exported from the package root and from its own subpath (`@th
 | Namespace  | For                                                                                                                                                                                  |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `Choice`   | Actors, alternatives, sealed mechanisms, sequential protocols and the agents that answer them.                                                                                       |
-| `TieBreak` | The tie rule a mechanism falls back on: lot (the default), first or refuse.                                                                                                          |
+| `TieBreak` | The tie rule a mechanism falls back on: lot (secure, the default), seeded lot, first or refuse.                                                                                      |
 | `Vote`     | First past the post, plurality (SNTV), approval, Borda, instant runoff, and STV with a choice of quota, surplus transfer (last bundle, inclusive, weighted inclusive) and exclusion. |
 | `Auction`  | Sealed-bid multi-unit auctions (pay-as-bid, uniform, first-rejected or Vickrey; reserves; pro rata or by lot at the margin) and Dutch and English clock auctions.                    |
 | `Draft`    | Linear and snake drafts, inserted and traded picks, and claims on players matched for free, by forfeit or for draft points.                                                          |

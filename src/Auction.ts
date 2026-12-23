@@ -30,6 +30,10 @@
 import * as Arr from "effect/Array";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as HashMap from "effect/HashMap";
+import * as HashSet from "effect/HashSet";
+import * as Match from "effect/Match";
+import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
@@ -167,8 +171,78 @@ export interface Result {
   readonly allocations: ReadonlyArray<Allocation>;
 }
 
+/** An `ActorId` in an error. */
+const actorId = Schema.String.pipe(
+  Schema.fromBrand("@thomasfosterau/effect-choice/ActorId", Choice.ActorId),
+);
+
 /**
- * An auction that cannot be run.
+ * Why an auction cannot be run.
+ *
+ * - `InvalidUnit`: the allocation unit is not positive.
+ * - `InvalidSupply`: the supply is not a positive whole number of units.
+ * - `InvalidStart`: a clock auction's opening price is not finite.
+ * - `InvalidStep`: a clock auction's step is not finite and positive, or is
+ *   too small to move the price at the precision of a number.
+ * - `InvalidFloor`: a Dutch auction's floor is not finite, or is above its
+ *   opening price.
+ * - `DuplicateBidder`: a clock auction lists a bidder twice.
+ *
+ * @since 0.1.0
+ */
+export const InvalidAuctionReason = Schema.Union([
+  Schema.TaggedStruct("InvalidUnit", {
+    /** The unit given. */
+    unit: Schema.Number,
+  }),
+  Schema.TaggedStruct("InvalidSupply", {
+    /** The supply given. */
+    supply: Schema.Number,
+    /** The allocation unit. */
+    unit: Schema.Number,
+  }),
+  Schema.TaggedStruct("InvalidStart", {
+    /** The opening price given. */
+    start: Schema.Number,
+  }),
+  Schema.TaggedStruct("InvalidStep", {
+    /** The step given. */
+    step: Schema.Number,
+  }),
+  Schema.TaggedStruct("InvalidFloor", {
+    /** The floor given. */
+    floor: Schema.Number,
+    /** The opening price. */
+    start: Schema.Number,
+  }),
+  Schema.TaggedStruct("DuplicateBidder", {
+    /** The repeated bidder. */
+    bidder: actorId,
+  }),
+]);
+
+/**
+ * Why an auction cannot be run: the type of
+ * {@link InvalidAuctionReason}.
+ *
+ * @since 0.1.0
+ */
+export type InvalidAuctionReason = typeof InvalidAuctionReason.Type;
+
+const describeInvalidAuction = Match.typeTags<InvalidAuctionReason, string>()({
+  InvalidUnit: ({ unit }) => `the unit must be positive, not ${unit}`,
+  InvalidSupply: ({ supply, unit }) =>
+    `the supply must be a positive whole number of units of ${unit}, not ${supply}`,
+  InvalidStart: ({ start }) => `the opening price must be finite, not ${start}`,
+  InvalidStep: ({ step }) => `the step must be positive and move the price, not ${step}`,
+  InvalidFloor: ({ floor, start }) =>
+    `the floor must be finite and at most the opening price ${start}, not ${floor}`,
+  DuplicateBidder: ({ bidder }) => `bidder ${bidder} is listed twice`,
+});
+
+/**
+ * An auction that cannot be run, with a tagged
+ * {@link InvalidAuctionReason} that `Effect.catchReason` can handle.
  *
  * @since 0.1.0
  */
@@ -177,11 +251,57 @@ export class InvalidAuction extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("InvalidAuction", {
   /** Why the auction cannot be run. */
-  reason: Schema.String,
-}) {}
+  reason: InvalidAuctionReason,
+}) {
+  /** The reason in words. */
+  override get message(): string {
+    return describeInvalidAuction(this.reason);
+  }
+}
+
+const invalidAuction = (reason: InvalidAuctionReason) =>
+  Effect.fail(new InvalidAuction({ reason }));
 
 /**
- * A bid the auction's rules reject.
+ * Why a bid is rejected.
+ *
+ * - `InvalidPrice`: the price is not a finite number.
+ * - `InvalidQuantity`: the quantity is less than the minimum, or not a whole
+ *   number of units.
+ *
+ * @since 0.1.0
+ */
+export const InvalidBidReason = Schema.Union([
+  Schema.TaggedStruct("InvalidPrice", {
+    /** The price bid. */
+    price: Schema.Number,
+  }),
+  Schema.TaggedStruct("InvalidQuantity", {
+    /** The quantity bid for. */
+    quantity: Schema.Number,
+    /** The allocation unit. */
+    unit: Schema.Number,
+    /** The smallest quantity allowed. */
+    minimum: Schema.Number,
+  }),
+]);
+
+/**
+ * Why a bid is rejected: the type of {@link InvalidBidReason}.
+ *
+ * @since 0.1.0
+ */
+export type InvalidBidReason = typeof InvalidBidReason.Type;
+
+const describeInvalidBid = Match.typeTags<InvalidBidReason, string>()({
+  InvalidPrice: ({ price }) => `the price must be a finite number, not ${price}`,
+  InvalidQuantity: ({ quantity, unit, minimum }) =>
+    `the quantity must be a whole number of units of ${unit}, at least ${minimum}, not ${quantity}`,
+});
+
+/**
+ * A bid the auction's rules reject, with a tagged
+ * {@link InvalidBidReason} that `Effect.catchReason` can handle.
  *
  * @since 0.1.0
  */
@@ -191,9 +311,14 @@ export class InvalidBid extends Schema.TaggedError<InvalidBid, { readonly brand:
     /** The bid's position among the submitted bids, from 0. */
     index: Schema.Int,
     /** Why the bid is rejected. */
-    reason: Schema.String,
+    reason: InvalidBidReason,
   },
-) {}
+) {
+  /** The reason in words. */
+  override get message(): string {
+    return `bid ${this.index}: ${describeInvalidBid(this.reason)}`;
+  }
+}
 
 interface Entry {
   readonly index: number;
@@ -209,21 +334,22 @@ const validate = (
 ): Effect.Effect<void, InvalidAuction | InvalidBid> => {
   const minimum = auction.minimumBid ?? unit;
   const isMultiple = (value: number) => Number.isInteger(value / unit);
-  if (!(unit > 0) || !(auction.supply > 0) || !isMultiple(auction.supply)) {
-    return Effect.fail(
-      new InvalidAuction({ reason: "the supply must be a positive whole number of units" }),
-    );
+  if (!(unit > 0)) {
+    return invalidAuction({ _tag: "InvalidUnit", unit });
+  }
+  if (!(auction.supply > 0) || !isMultiple(auction.supply)) {
+    return invalidAuction({ _tag: "InvalidSupply", supply: auction.supply, unit });
   }
   return Effect.forEach(
     bids,
     (bid, index) =>
       !Number.isFinite(bid.price)
-        ? Effect.fail(new InvalidBid({ index, reason: "the price must be a finite number" }))
+        ? Effect.fail(new InvalidBid({ index, reason: { _tag: "InvalidPrice", price: bid.price } }))
         : bid.quantity < minimum || !isMultiple(bid.quantity)
           ? Effect.fail(
               new InvalidBid({
                 index,
-                reason: `the quantity must be a whole number of units of ${unit}, at least ${minimum}`,
+                reason: { _tag: "InvalidQuantity", quantity: bid.quantity, unit, minimum },
               }),
             )
           : Effect.void,
@@ -235,66 +361,95 @@ const sumOf = (entries: ReadonlyArray<Entry>) =>
   Arr.reduce(entries, 0, (sum, entry) => sum + entry.bid.quantity);
 
 /**
- * Shares `amount` (a whole number of units) among `entries` pro rata to their
- * quantities, giving units left over by rounding to the largest remainders.
+ * `items` grouped by equal `value`, the groups in `order` and each in input
+ * order. One pass over the sorted items: `Arr.groupWith` copies the rest of
+ * them for every group.
+ */
+const levelsOf = <A>(
+  items: ReadonlyArray<A>,
+  value: (item: A) => number,
+  order: Order.Order<number>,
+): ReadonlyArray<Arr.NonEmptyReadonlyArray<A>> => {
+  const levels = MutableHashMap.empty<number, Arr.NonEmptyArray<A>>();
+  Arr.forEach(Arr.sort(items, Order.mapInput(order, value)), (item) => {
+    Option.match(MutableHashMap.get(levels, value(item)), {
+      onNone: () => {
+        MutableHashMap.set(levels, value(item), [item]);
+      },
+      onSome: (level) => {
+        level.push(item);
+      },
+    });
+  });
+  return Arr.fromIterable(MutableHashMap.values(levels));
+};
+
+/**
+ * Shares `amount` (a whole number of units) among `entries`, all at `price`,
+ * pro rata to their quantities, giving units left over by rounding to the
+ * largest remainders.
  */
 const proRata = (
   entries: ReadonlyArray<Entry>,
   amount: number,
   unit: number,
+  price: number,
 ): Effect.Effect<ReadonlyArray<Award>, TieBreak.TieUnresolved> => {
   const total = sumOf(entries);
   const shares = Arr.map(entries, (entry) => {
     const exact = (entry.bid.quantity * amount) / total / unit;
     return { entry, units: Math.floor(exact), remainder: exact - Math.floor(exact) };
   });
-  type Share = (typeof shares)[number];
   const leftover = Math.round(amount / unit - Arr.reduce(shares, 0, (sum, s) => sum + s.units));
+  // The shares with equal remainders, the largest remainder first.
+  const levels = levelsOf(shares, (s) => s.remainder, Order.flip(Order.Number));
   const award = (
-    pool: ReadonlyArray<Share>,
+    pool: ReadonlyArray<Entry>,
     left: number,
     awarded: ReadonlyArray<number>,
-  ): Effect.Effect<ReadonlyArray<number>, TieBreak.TieUnresolved> => {
-    const best = Math.max(...Arr.map(pool, (s) => s.remainder));
-    const tied = Arr.filter(pool, (s) => s.remainder === best);
-    if (left <= 0 || !Arr.isReadonlyArrayNonEmpty(tied)) {
-      return Effect.succeed(awarded);
-    }
-    // Equal remainders are a tie only when there are fewer units than them.
-    if (tied.length <= left) {
-      return award(
-        Arr.filter(pool, (s) => !Arr.contains(tied, s)),
-        left - tied.length,
-        Arr.appendAll(
-          awarded,
-          Arr.map(tied, (s) => s.entry.index),
-        ),
-      );
-    }
-    return TieBreak.choose(tied, "rounding at the marginal price").pipe(
-      Effect.flatMap((chosen) =>
-        award(
-          Arr.filter(pool, (s) => s !== chosen),
-          left - 1,
-          Arr.append(awarded, chosen.entry.index),
-        ),
-      ),
-    );
-  };
-  return award(shares, leftover, []).pipe(
-    Effect.map((awarded) =>
-      Arr.map(shares, (s): Award => [
-        s.entry.index,
-        (s.units + (Arr.contains(awarded, s.entry.index) ? 1 : 0)) * unit,
-      ]),
+  ): Effect.Effect<ReadonlyArray<number>, TieBreak.TieUnresolved> =>
+    left <= 0 || !Arr.isReadonlyArrayNonEmpty(pool)
+      ? Effect.succeed(awarded)
+      : // Equal remainders are a tie only when there are fewer units than them.
+        pool.length <= left
+        ? Effect.succeed(
+            Arr.appendAll(
+              awarded,
+              Arr.map(pool, (entry) => entry.index),
+            ),
+          )
+        : TieBreak.choose(pool, { _tag: "ProRataRounding", price }).pipe(
+            Effect.flatMap((chosen) =>
+              award(
+                Arr.filter(pool, (entry) => entry !== chosen),
+                left - 1,
+                Arr.append(awarded, chosen.index),
+              ),
+            ),
+          );
+  const [, rounded] = Arr.mapAccum(levels, leftover, (left, level) => [
+    left - level.length,
+    award(
+      Arr.map(level, (s) => s.entry),
+      left,
+      [],
     ),
-  );
+  ]);
+  return Effect.map(Effect.all(rounded, { concurrency: 1 }), (awarded) => {
+    const extra = HashSet.fromIterable(Arr.flatten(awarded));
+    return Arr.map(shares, (s): Award => [
+      s.entry.index,
+      (s.units + (HashSet.has(extra, s.entry.index) ? 1 : 0)) * unit,
+    ]);
+  });
 };
 
-/** Fills whole bids from `entries` in an order drawn by the tie rule, the last one partly. */
+/** Fills whole bids from `entries`, all at `price`, in an order drawn by the tie rule, the last one partly. */
 const byLot = (
   entries: ReadonlyArray<Entry>,
   amount: number,
+  _unit: number,
+  price: number,
 ): Effect.Effect<ReadonlyArray<Award>, TieBreak.TieUnresolved> => {
   const draw = (
     pool: ReadonlyArray<Entry>,
@@ -310,7 +465,7 @@ const byLot = (
               Arr.map(pool, (entry): Award => [entry.index, 0]),
             ),
           )
-        : TieBreak.choose(pool, "rationing at the marginal price").pipe(
+        : TieBreak.choose(pool, { _tag: "Rationing", price }).pipe(
             Effect.flatMap((chosen) => {
               const quantity = Math.min(chosen.bid.quantity, left);
               return draw(
@@ -322,6 +477,22 @@ const byLot = (
           );
   return draw(entries, amount, []);
 };
+
+/** The lowest or highest price of `entries`, by `pick`: `Arr.min` or `Arr.max`. */
+const priceOf = (
+  entries: ReadonlyArray<Entry>,
+  pick: (prices: Arr.NonEmptyReadonlyArray<number>, order: Order.Order<number>) => number,
+): Option.Option<number> =>
+  Arr.match(entries, {
+    onEmpty: () => Option.none(),
+    onNonEmpty: (all) =>
+      Option.some(
+        pick(
+          Arr.map(all, (entry) => entry.bid.price),
+          Order.Number,
+        ),
+      ),
+  });
 
 /**
  * Runs `auction` on `bids`.
@@ -355,63 +526,32 @@ export const run = (
       auction.reserve === undefined ||
       (better === "Highest" ? price >= auction.reserve : price <= auction.reserve);
     const entries = Arr.map(bids, (bid, index): Entry => ({ index, bid }));
-    const levels = Arr.dedupe(
-      Arr.sort(
-        Arr.filter(
-          Arr.map(bids, (bid) => bid.price),
-          isAcceptable,
-        ),
-        better === "Highest" ? Order.flip(Order.Number) : Order.Number,
-      ),
+    // The acceptable bids grouped by price, the best price first.
+    const levels = levelsOf(
+      Arr.filter(entries, (entry) => isAcceptable(entry.bid.price)),
+      (entry) => entry.bid.price,
+      better === "Highest" ? Order.flip(Order.Number) : Order.Number,
     );
-    interface Filling {
-      readonly remaining: number;
-      readonly awards: ReadonlyArray<Award>;
-    }
-    const filled = yield* Effect.reduce(
-      levels,
-      (): Filling => ({ remaining: auction.supply, awards: [] }),
-      (state: Filling, level: number): Effect.Effect<Filling, TieBreak.TieUnresolved> => {
-        const atLevel = Arr.filter(entries, (entry) => entry.bid.price === level);
-        const wanted = sumOf(atLevel);
-        if (state.remaining <= 0) {
-          return Effect.succeed(state);
-        }
-        if (wanted <= state.remaining) {
-          return Effect.succeed({
-            remaining: state.remaining - wanted,
-            awards: Arr.appendAll(
-              state.awards,
-              Arr.map(atLevel, (entry): Award => [entry.index, entry.bid.quantity]),
-            ),
-          });
-        }
-        const share =
-          (auction.rationing ?? "ProRata") === "ProRata"
-            ? proRata(atLevel, state.remaining, unit)
-            : byLot(atLevel, state.remaining);
-        return share.pipe(
-          Effect.map((awards) => ({ remaining: 0, awards: Arr.appendAll(state.awards, awards) })),
-        );
-      },
-    );
-    const allocatedTo = (index: number) =>
-      Option.getOrElse(
-        Option.map(
-          Arr.findFirst(filled.awards, ([i]) => i === index),
-          ([, quantity]) => quantity,
-        ),
-        () => 0,
-      );
+    const share = (auction.rationing ?? "ProRata") === "ProRata" ? proRata : byLot;
+    const fill = (
+      level: Arr.NonEmptyReadonlyArray<Entry>,
+      left: number,
+    ): Effect.Effect<ReadonlyArray<Award>, TieBreak.TieUnresolved> =>
+      left <= 0
+        ? Effect.succeed([])
+        : sumOf(level) <= left
+          ? Effect.succeed(Arr.map(level, (entry): Award => [entry.index, entry.bid.quantity]))
+          : share(level, left, unit, level[0].bid.price);
+    // Each level takes what the better ones left.
+    const [remaining, fills] = Arr.mapAccum(levels, auction.supply, (left, level) => [
+      Math.max(0, left - sumOf(level)),
+      fill(level, left),
+    ]);
+    const awards = HashMap.fromIterable(Arr.flatten(yield* Effect.all(fills, { concurrency: 1 })));
+    const allocatedTo = (index: number) => Option.getOrElse(HashMap.get(awards, index), () => 0);
     const successful = Arr.filter(entries, (entry) => allocatedTo(entry.index) > 0);
-    const worst = (prices: Arr.NonEmptyReadonlyArray<number>) =>
-      better === "Highest" ? Math.min(...prices) : Math.max(...prices);
-    const best = (prices: Arr.NonEmptyReadonlyArray<number>) =>
-      better === "Highest" ? Math.max(...prices) : Math.min(...prices);
-    const marginalPrice = Arr.match(successful, {
-      onEmpty: () => Option.none<number>(),
-      onNonEmpty: (all) => Option.some(worst(Arr.map(all, (entry) => entry.bid.price))),
-    });
+    const [best, worst] = better === "Highest" ? [Arr.max, Arr.min] : [Arr.min, Arr.max];
+    const marginalPrice = priceOf(successful, worst);
     // Bids rejected for want of supply; those below the reserve never competed.
     const rejected = Arr.filter(
       entries,
@@ -419,14 +559,11 @@ export const run = (
     );
     const clearing = Option.map(marginalPrice, (marginal): Clearing => ({
       marginal,
-      firstRejected: Arr.match(rejected, {
-        onEmpty: () => Option.none(),
-        onNonEmpty: (all) => Option.some(best(Arr.map(all, (entry) => entry.bid.price))),
-      }),
+      firstRejected: priceOf(rejected, best),
       reserve: Option.fromUndefinedOr(auction.reserve),
     }));
     const pricing = auction.pricing ?? payAsBid;
-    const allocated = auction.supply - filled.remaining;
+    const allocated = auction.supply - remaining;
     const demand = Arr.reduce(bids, 0, (sum, bid) => sum + bid.quantity);
     return {
       supply: auction.supply,
@@ -481,15 +618,18 @@ export const mechanism = (
  * @since 0.1.0
  */
 export interface Clock {
-  /** The bidders, in the order they are asked at each price. */
+  /** The bidders, each listed once, in the order they are asked at each price. */
   readonly bidders: ReadonlyArray<Choice.ActorId>;
-  /** The opening price. */
+  /** The opening price; finite. */
   readonly start: number;
-  /** How far the price moves between calls; positive. */
+  /** How far the price moves between calls; finite and positive. */
   readonly step: number;
-  /** For a Dutch auction, the lowest price called; for an English auction, ignored. */
+  /**
+   * For a Dutch auction, the lowest price called, at most the opening price.
+   * Defaults to `0`. For an English auction, ignored.
+   */
   readonly floor?: number;
-  /** For a Dutch auction, the units for sale. Defaults to `1`. */
+  /** For a Dutch auction, the units for sale, a positive whole number. Defaults to `1`. */
   readonly supply?: number;
 }
 
@@ -549,7 +689,49 @@ export type ClockResponse = Data.TaggedEnum<{
 export const ClockResponse = Data.taggedEnum<ClockResponse>();
 
 /**
- * An answer a clock auction's rules do not allow.
+ * Why a clock auction does not allow an answer.
+ *
+ * - `NotAnOption`: the kind of answer belongs to the other clock auction: a
+ *   `Stay` in a Dutch auction, or a `Take` in an English one.
+ * - `InvalidTake`: the quantity taken is not a whole number from 1 to what
+ *   remains.
+ *
+ * @since 0.1.0
+ */
+export const InvalidClockResponseReason = Schema.Union([
+  Schema.TaggedStruct("NotAnOption", {
+    /** Which clock auction it is. */
+    auction: Schema.Literals(["Dutch", "English"]),
+    /** The kind of answer given. */
+    response: Schema.Literals(["Stay", "Take"]),
+  }),
+  Schema.TaggedStruct("InvalidTake", {
+    /** The quantity taken. */
+    quantity: Schema.Number,
+    /** The units still for sale. */
+    remaining: Schema.Int,
+  }),
+]);
+
+/**
+ * Why a clock auction does not allow an answer: the type of
+ * {@link InvalidClockResponseReason}.
+ *
+ * @since 0.1.0
+ */
+export type InvalidClockResponseReason = typeof InvalidClockResponseReason.Type;
+
+const describeInvalidClockResponse = Match.typeTags<InvalidClockResponseReason, string>()({
+  NotAnOption: ({ auction, response }) =>
+    `${response} is not an answer in ${auction === "Dutch" ? "a Dutch" : "an English"} auction`,
+  InvalidTake: ({ quantity, remaining }) =>
+    `a take must be a whole number of units from 1 to ${remaining}, not ${quantity}`,
+});
+
+/**
+ * An answer a clock auction's rules do not allow, with a tagged
+ * {@link InvalidClockResponseReason} that `Effect.catchReason` can
+ * handle.
  *
  * @since 0.1.0
  */
@@ -558,10 +740,49 @@ export class InvalidClockResponse extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("InvalidClockResponse", {
   /** The bidder that answered. */
-  bidder: Schema.String,
+  bidder: actorId,
   /** Why the answer is not allowed. */
-  reason: Schema.String,
-}) {}
+  reason: InvalidClockResponseReason,
+}) {
+  /** The reason in words. */
+  override get message(): string {
+    return `bidder ${this.bidder}: ${describeInvalidClockResponse(this.reason)}`;
+  }
+}
+
+/** Checks `clock`; `floor` is where its price stops falling, if it falls. */
+const validateClock = (
+  clock: Clock,
+  floor: number = clock.start,
+): Effect.Effect<void, InvalidAuction> => {
+  const { bidders, start, step } = clock;
+  if (!Number.isFinite(start)) {
+    return invalidAuction({ _tag: "InvalidStart", start });
+  }
+  if (!Number.isFinite(floor) || floor > start) {
+    return invalidAuction({ _tag: "InvalidFloor", floor, start });
+  }
+  // A step below the precision of the price leaves it where it was.
+  const moves = (price: number) => price + step > price && price - step < price;
+  if (!Number.isFinite(step) || !moves(start) || !moves(floor)) {
+    return invalidAuction({ _tag: "InvalidStep", step });
+  }
+  const repeated = Arr.findFirst(bidders, (bidder, index) => bidders.indexOf(bidder) !== index);
+  return Option.match(repeated, {
+    onNone: () => Effect.void,
+    onSome: (bidder) => invalidAuction({ _tag: "DuplicateBidder", bidder }),
+  });
+};
+
+/** The bidder being asked. A protocol is answered only after it asks, so having none is a defect. */
+const askedBidder = (
+  bidders: ReadonlyArray<Choice.ActorId>,
+  asking: number,
+): Effect.Effect<Choice.ActorId> =>
+  Option.match(Arr.get(bidders, asking), {
+    onNone: () => Effect.die(`a clock auction was answered with no bidder at ${asking} to ask`),
+    onSome: (bidder) => Effect.succeed(bidder),
+  });
 
 /**
  * A sale in a clock auction.
@@ -621,7 +842,7 @@ const settleTakes = (state: DutchState): Effect.Effect<DutchState, TieBreak.TieU
       ? Effect.succeed([left, sales] as const)
       : (wanted <= state.remaining
           ? Effect.succeed(pool[0])
-          : TieBreak.choose(pool, `takes at ${state.price}`)
+          : TieBreak.choose(pool, { _tag: "DutchTakes", price: state.price })
         ).pipe(
           Effect.flatMap((chosen) => {
             const quantity = Math.min(chosen[1], left);
@@ -675,51 +896,70 @@ export const dutchProtocol: Choice.Protocol<
           }),
         })),
   respond: (state, response) => {
-    const bidder = state.clock.bidders[state.asking] ?? "";
     const advance = (takes: DutchState["takes"]) => {
       const next = { ...state, takes, asking: state.asking + 1 };
       return next.asking >= state.clock.bidders.length ? settleTakes(next) : Effect.succeed(next);
     };
-    return ClockResponse.$match(response, {
-      Take: ({ quantity }) =>
-        Number.isInteger(quantity) && quantity > 0 && quantity <= state.remaining
-          ? advance(Arr.append(state.takes, [Choice.ActorId(bidder), quantity] as const))
-          : Effect.fail(
-              new InvalidClockResponse({
-                bidder,
-                reason: `a take must be a whole number of units from 1 to ${state.remaining}`,
-              }),
-            ),
-      Pass: () => advance(state.takes),
-      Stay: () =>
-        Effect.fail(
-          new InvalidClockResponse({ bidder, reason: "a Dutch auction takes or passes" }),
-        ),
+    return Effect.flatMap(askedBidder(state.clock.bidders, state.asking), (bidder) => {
+      return ClockResponse.$match(response, {
+        Take: ({ quantity }) =>
+          Number.isInteger(quantity) && quantity > 0 && quantity <= state.remaining
+            ? advance(Arr.append(state.takes, [bidder, quantity] as const))
+            : Effect.fail(
+                new InvalidClockResponse({
+                  bidder,
+                  reason: { _tag: "InvalidTake", quantity, remaining: state.remaining },
+                }),
+              ),
+        Pass: () => advance(state.takes),
+        Stay: () =>
+          Effect.fail(
+            new InvalidClockResponse({
+              bidder,
+              reason: { _tag: "NotAnOption", auction: "Dutch", response: "Stay" },
+            }),
+          ),
+      });
     });
   },
   finish: (state) => ({ sales: state.sales, unsold: state.remaining }),
 };
 
+const validateDutch = (clock: Clock): Effect.Effect<void, InvalidAuction> => {
+  const { floor = 0, supply = 1 } = clock;
+  return Number.isSafeInteger(supply) && supply > 0
+    ? validateClock(clock, floor)
+    : invalidAuction({ _tag: "InvalidSupply", supply, unit: 1 });
+};
+
 /**
- * Runs a Dutch auction to the end, asking `agent` each bidder's answers.
+ * Runs a Dutch auction to the end, asking `agent` each bidder's answers. Fails
+ * with {@link InvalidAuction} when `clock` breaks the rules.
  *
  * @since 0.1.0
  */
 export const dutch = <E, R>(
   clock: Clock,
   agent: Choice.Agent<ClockPrompt, ClockResponse, E, R>,
-): Effect.Effect<ClockResult, InvalidClockResponse | TieBreak.TieUnresolved | E, R> =>
-  Choice.play(
-    dutchProtocol,
-    {
-      clock,
-      price: clock.start,
-      asking: 0,
-      remaining: clock.supply ?? 1,
-      takes: [],
-      sales: [],
-    },
-    agent,
+): Effect.Effect<
+  ClockResult,
+  InvalidAuction | InvalidClockResponse | TieBreak.TieUnresolved | E,
+  R
+> =>
+  Effect.andThen(
+    validateDutch(clock),
+    Choice.play(
+      dutchProtocol,
+      {
+        clock,
+        price: clock.start,
+        asking: 0,
+        remaining: clock.supply ?? 1,
+        takes: [],
+        sales: [],
+      },
+      agent,
+    ),
   );
 
 /**
@@ -765,8 +1005,9 @@ const endCall = (state: EnglishState): Effect.Effect<EnglishState, TieBreak.TieU
     onEmpty: () =>
       state.price === state.clock.start || !Arr.isReadonlyArrayNonEmpty(state.active)
         ? Effect.succeed({ ...state, done: true })
-        : Effect.map(TieBreak.choose(state.active, `all out at ${state.price}`), (winner) =>
-            sold(winner, state.price - state.clock.step),
+        : Effect.map(
+            TieBreak.choose(state.active, { _tag: "EnglishAllOut", price: state.price }),
+            (winner) => sold(winner, state.price - state.clock.step),
           ),
   });
 };
@@ -798,18 +1039,22 @@ export const englishProtocol: Choice.Protocol<
           prompt: ClockPrompt.Call({ price: state.price, active: state.active }),
         })),
   respond: (state, response) => {
-    const bidder = state.active[state.asking] ?? Choice.ActorId("");
     const advance = (staying: ReadonlyArray<Choice.ActorId>) => {
       const next = { ...state, staying, asking: state.asking + 1 };
       return next.asking >= state.active.length ? endCall(next) : Effect.succeed(next);
     };
-    return ClockResponse.$match(response, {
-      Stay: () => advance(Arr.append(state.staying, bidder)),
-      Pass: () => advance(state.staying),
-      Take: () =>
-        Effect.fail(
-          new InvalidClockResponse({ bidder, reason: "an English auction stays in or passes" }),
-        ),
+    return Effect.flatMap(askedBidder(state.active, state.asking), (bidder) => {
+      return ClockResponse.$match(response, {
+        Stay: () => advance(Arr.append(state.staying, bidder)),
+        Pass: () => advance(state.staying),
+        Take: () =>
+          Effect.fail(
+            new InvalidClockResponse({
+              bidder,
+              reason: { _tag: "NotAnOption", auction: "English", response: "Take" },
+            }),
+          ),
+      });
     });
   },
   finish: (state) => ({
@@ -820,26 +1065,34 @@ export const englishProtocol: Choice.Protocol<
 
 /**
  * Runs an English auction for one item to the end, asking `agent` each
- * bidder's answers.
+ * bidder's answers. Fails with {@link InvalidAuction} when `clock` breaks the
+ * rules.
  *
  * @since 0.1.0
  */
 export const english = <E, R>(
   clock: Clock,
   agent: Choice.Agent<ClockPrompt, ClockResponse, E, R>,
-): Effect.Effect<ClockResult, InvalidClockResponse | TieBreak.TieUnresolved | E, R> =>
-  Choice.play(
-    englishProtocol,
-    {
-      clock,
-      price: clock.start,
-      active: clock.bidders,
-      asking: 0,
-      staying: [],
-      sale: Option.none(),
-      done: false,
-    },
-    agent,
+): Effect.Effect<
+  ClockResult,
+  InvalidAuction | InvalidClockResponse | TieBreak.TieUnresolved | E,
+  R
+> =>
+  Effect.andThen(
+    validateClock(clock),
+    Choice.play(
+      englishProtocol,
+      {
+        clock,
+        price: clock.start,
+        active: clock.bidders,
+        asking: 0,
+        staying: [],
+        sale: Option.none(),
+        done: false,
+      },
+      agent,
+    ),
   );
 
 /**
