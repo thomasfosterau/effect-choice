@@ -121,7 +121,7 @@ export interface Auction {
   readonly supply: number;
   /** Whether a higher or a lower price is the better bid. Defaults to `"Highest"`. */
   readonly better?: "Highest" | "Lowest";
-  /** The worst price the seller accepts. */
+  /** The worst price the seller accepts; not `NaN`. */
   readonly reserve?: number;
   /** How the marginal bids share what is left. Defaults to `"ProRata"`. */
   readonly rationing?: Rationing;
@@ -129,7 +129,7 @@ export interface Auction {
   readonly pricing?: Pricing;
   /** The allocation unit: quantities are whole multiples of it. Defaults to `1`. */
   readonly unit?: number;
-  /** The smallest quantity a bid may be for. Defaults to one unit. */
+  /** The smallest quantity a bid may be for, a positive whole number of units. Defaults to one. */
   readonly minimumBid?: number;
 }
 
@@ -181,6 +181,9 @@ const actorId = Schema.String.pipe(
  *
  * - `InvalidUnit`: the allocation unit is not positive.
  * - `InvalidSupply`: the supply is not a positive whole number of units.
+ * - `InvalidReserve`: the reserve is not a number.
+ * - `InvalidMinimumBid`: the smallest bid allowed is not a positive whole
+ *   number of units.
  * - `InvalidStart`: a clock auction's opening price is not finite.
  * - `InvalidStep`: a clock auction's step is not finite and positive, or is
  *   too small to move the price at the precision of a number.
@@ -198,6 +201,16 @@ export const InvalidAuctionReason = Schema.Union([
   Schema.TaggedStruct("InvalidSupply", {
     /** The supply given. */
     supply: Schema.Number,
+    /** The allocation unit. */
+    unit: Schema.Number,
+  }),
+  Schema.TaggedStruct("InvalidReserve", {
+    /** The reserve given. */
+    reserve: Schema.Number,
+  }),
+  Schema.TaggedStruct("InvalidMinimumBid", {
+    /** The minimum given. */
+    minimumBid: Schema.Number,
     /** The allocation unit. */
     unit: Schema.Number,
   }),
@@ -233,6 +246,9 @@ const describeInvalidAuction = Match.typeTags<InvalidAuctionReason, string>()({
   InvalidUnit: ({ unit }) => `the unit must be positive, not ${unit}`,
   InvalidSupply: ({ supply, unit }) =>
     `the supply must be a positive whole number of units of ${unit}, not ${supply}`,
+  InvalidReserve: ({ reserve }) => `the reserve must be a number, not ${reserve}`,
+  InvalidMinimumBid: ({ minimumBid, unit }) =>
+    `the minimum bid must be a positive whole number of units of ${unit}, not ${minimumBid}`,
   InvalidStart: ({ start }) => `the opening price must be finite, not ${start}`,
   InvalidStep: ({ step }) => `the step must be positive and move the price, not ${step}`,
   InvalidFloor: ({ floor, start }) =>
@@ -340,6 +356,12 @@ const validate = (
   if (!(auction.supply > 0) || !isMultiple(auction.supply)) {
     return invalidAuction({ _tag: "InvalidSupply", supply: auction.supply, unit });
   }
+  if (Number.isNaN(auction.reserve)) {
+    return invalidAuction({ _tag: "InvalidReserve", reserve: NaN });
+  }
+  if (!(minimum > 0) || !isMultiple(minimum)) {
+    return invalidAuction({ _tag: "InvalidMinimumBid", minimumBid: minimum, unit });
+  }
   return Effect.forEach(
     bids,
     (bid, index) =>
@@ -403,40 +425,15 @@ const proRata = (
   const leftover = Math.round(amount / unit - Arr.reduce(shares, 0, (sum, s) => sum + s.units));
   // The shares with equal remainders, the largest remainder first.
   const levels = levelsOf(shares, (s) => s.remainder, Order.flip(Order.Number));
-  const award = (
-    pool: ReadonlyArray<Entry>,
-    left: number,
-    awarded: ReadonlyArray<number>,
-  ): Effect.Effect<ReadonlyArray<number>, TieBreak.TieUnresolved> =>
-    left <= 0 || !Arr.isReadonlyArrayNonEmpty(pool)
-      ? Effect.succeed(awarded)
-      : // Equal remainders are a tie only when there are fewer units than them.
-        pool.length <= left
-        ? Effect.succeed(
-            Arr.appendAll(
-              awarded,
-              Arr.map(pool, (entry) => entry.index),
-            ),
-          )
-        : TieBreak.choose(pool, { _tag: "ProRataRounding", price }).pipe(
-            Effect.flatMap((chosen) =>
-              award(
-                Arr.filter(pool, (entry) => entry !== chosen),
-                left - 1,
-                Arr.append(awarded, chosen.index),
-              ),
-            ),
-          );
   const [, rounded] = Arr.mapAccum(levels, leftover, (left, level) => [
     left - level.length,
-    award(
+    TieBreak.draw(
       Arr.map(level, (s) => s.entry),
-      left,
-      [],
+      { amount: left, context: { _tag: "ProRataRounding", price } },
     ),
   ]);
   return Effect.map(Effect.all(rounded, { concurrency: 1 }), (awarded) => {
-    const extra = HashSet.fromIterable(Arr.flatten(awarded));
+    const extra = HashSet.fromIterable(Arr.map(Arr.flatten(awarded), (entry) => entry.index));
     return Arr.map(shares, (s): Award => [
       s.entry.index,
       (s.units + (HashSet.has(extra, s.entry.index) ? 1 : 0)) * unit,
@@ -450,33 +447,20 @@ const byLot = (
   amount: number,
   _unit: number,
   price: number,
-): Effect.Effect<ReadonlyArray<Award>, TieBreak.TieUnresolved> => {
-  const draw = (
-    pool: ReadonlyArray<Entry>,
-    left: number,
-    awarded: ReadonlyArray<Award>,
-  ): Effect.Effect<ReadonlyArray<Award>, TieBreak.TieUnresolved> =>
-    !Arr.isReadonlyArrayNonEmpty(pool)
-      ? Effect.succeed(awarded)
-      : left <= 0
-        ? Effect.succeed(
-            Arr.appendAll(
-              awarded,
-              Arr.map(pool, (entry): Award => [entry.index, 0]),
-            ),
-          )
-        : TieBreak.choose(pool, { _tag: "Rationing", price }).pipe(
-            Effect.flatMap((chosen) => {
-              const quantity = Math.min(chosen.bid.quantity, left);
-              return draw(
-                Arr.filter(pool, (entry) => entry !== chosen),
-                left - quantity,
-                Arr.append(awarded, [chosen.index, quantity]),
-              );
-            }),
-          );
-  return draw(entries, amount, []);
-};
+): Effect.Effect<ReadonlyArray<Award>, TieBreak.TieUnresolved> =>
+  TieBreak.draw(entries, {
+    amount,
+    context: { _tag: "Rationing", price },
+    size: (entry) => entry.bid.quantity,
+  }).pipe(
+    Effect.map((drawn) => {
+      const [, awards] = Arr.mapAccum(drawn, amount, (left, { index, bid }) => {
+        const quantity = Math.min(bid.quantity, left);
+        return [left - quantity, [index, quantity] as const];
+      });
+      return awards;
+    }),
+  );
 
 /** The lowest or highest price of `entries`, by `pick`: `Arr.min` or `Arr.max`. */
 const priceOf = (
@@ -831,39 +815,27 @@ export interface DutchState {
 }
 
 /** Fills the takes at one price, whole, in an order the tie rule draws when they exceed what is left. */
-const settleTakes = (state: DutchState): Effect.Effect<DutchState, TieBreak.TieUnresolved> => {
-  const wanted = Arr.reduce(state.takes, 0, (sum, [, quantity]) => sum + quantity);
-  const fill = (
-    pool: ReadonlyArray<readonly [Choice.ActorId, number]>,
-    left: number,
-    sales: ReadonlyArray<Sale>,
-  ): Effect.Effect<readonly [number, ReadonlyArray<Sale>], TieBreak.TieUnresolved> =>
-    left <= 0 || !Arr.isReadonlyArrayNonEmpty(pool)
-      ? Effect.succeed([left, sales] as const)
-      : (wanted <= state.remaining
-          ? Effect.succeed(pool[0])
-          : TieBreak.choose(pool, { _tag: "DutchTakes", price: state.price })
-        ).pipe(
-          Effect.flatMap((chosen) => {
-            const quantity = Math.min(chosen[1], left);
-            return fill(
-              Arr.filter(pool, (take) => take !== chosen),
-              left - quantity,
-              Arr.append(sales, { bidder: chosen[0], quantity, price: state.price }),
-            );
-          }),
-        );
-  return fill(state.takes, state.remaining, state.sales).pipe(
-    Effect.map(([remaining, sales]) => ({
-      ...state,
-      remaining,
-      sales,
-      takes: [],
-      asking: 0,
-      price: state.price - state.clock.step,
-    })),
+const settleTakes = (state: DutchState): Effect.Effect<DutchState, TieBreak.TieUnresolved> =>
+  TieBreak.draw(state.takes, {
+    amount: state.remaining,
+    context: { _tag: "DutchTakes", price: state.price },
+    size: ([, quantity]) => quantity,
+  }).pipe(
+    Effect.map((drawn) => {
+      const [remaining, sales] = Arr.mapAccum(drawn, state.remaining, (left, [bidder, wanted]) => {
+        const quantity = Math.min(wanted, left);
+        return [left - quantity, { bidder, quantity, price: state.price }];
+      });
+      return {
+        ...state,
+        remaining,
+        sales: Arr.appendAll(state.sales, sales),
+        takes: [],
+        asking: 0,
+        price: state.price - state.clock.step,
+      };
+    }),
   );
-};
 
 /**
  * The Dutch (descending-clock) auction as a sequential {@link Choice.Protocol}:
