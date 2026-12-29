@@ -12,13 +12,13 @@ catalog:
   # oxlint and tsrs versions in the `components` table of
   # node_modules/@effect/tsgo/dist/effect-tsgo.cjs, and fails `vp install`
   # on any other. Moves with `@typescript/native` and `vite-plus`.
-  "@effect/tsgo": 0.73.4
+  "@effect/tsgo": 0.80.0
   "@enfect/oxlint": 0.10.0
   # Moves with `effect`.
   "@effect/vitest": 4.1.6
   "@types/node": ^26.6.11
   # Must equal the vitest that vite-plus bundles.
-  "@vitest/coverage-istanbul": 5.1.1
+  "@vitest/coverage-istanbul": 5.1.2
   effect: 4.1.6
   fallow: 3.48.0
   # Runs on the TS6 JS API (the `typescript` alias below).
@@ -27,12 +27,12 @@ catalog:
   # TypeDoc, `vp pack`'s declaration bundler) need TS6 as `typescript` (bin
   # `tsc6`); `@typescript/native` is TS7 (bin `tsc`), patched by @effect/tsgo.
   typescript: "npm:@typescript/typescript6@6.0.2"
-  "@typescript/native": "npm:typescript@7.0.2"
+  "@typescript/native": "npm:typescript@7.1.2"
   # `vite` and `vitest` must equal what vite-plus itself depends on
   # (`npm view vite-plus@<v> dependencies`); `vite` no longer equals vite-plus.
-  vite-plus: 1.8.0
-  vite: npm:@voidzero-dev/vite-plus-core@8.3.8001
-  vitest: 5.1.1
+  vite-plus: 1.12.0
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.5000
+  vitest: 5.1.2
 
 # The published peer ranges: `effect ^4.0.0`, raised only when a dependency
 # requires more.
@@ -59,7 +59,7 @@ permissions:
     skills: [fallow]
 
 skills:
-  dirs: [.claude/skills]
+  dirs: [.claude/skills, .agents/skills]
 
 # Hold new versions for 24 hours, matching Dependabot's 1-day cooldown.
 minimumReleaseAge: 1440
