@@ -1,24 +1,26 @@
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { describe, expect } from "vite-plus/test";
 import { Auction, Choice, TieBreak } from "../src/index.ts";
 
-const A = Choice.ActorId("A");
-const B = Choice.ActorId("B");
-const C = Choice.ActorId("C");
+const firstActorId = Choice.ActorId("A");
+const secondActorId = Choice.ActorId("B");
+const thirdActorId = Choice.ActorId("C");
 const bid = (bidder: Choice.ActorId, quantity: number, price: number): Auction.Bid => ({
   bidder,
   quantity,
   price,
 });
-const allocated = (result: Auction.Result) => Arr.map(result.allocations, (a) => a.allocated);
-const prices = (result: Auction.Result) => Arr.map(result.allocations, (a) => a.price);
+const allocated = (result: Auction.Result) =>
+  Array.map(result.allocations, (allocation) => allocation.allocated);
+const prices = (result: Auction.Result) =>
+  Array.map(result.allocations, (allocation) => allocation.price);
 
 describe("run", () => {
   // Three units: A's two at 10 fill first, then B's two at 8 share the one left.
-  const bids = [bid(A, 2, 10), bid(B, 2, 8), bid(C, 1, 6)];
+  const bids = [bid(firstActorId, 2, 10), bid(secondActorId, 2, 8), bid(thirdActorId, 1, 6)];
 
   it.effect("fills the best bids first and prices each at its own bid", () =>
     Effect.gen(function* () {
@@ -27,9 +29,9 @@ describe("run", () => {
       expect(prices(result)).toEqual([Option.some(10), Option.some(8), Option.none()]);
       expect(result.marginalPrice).toEqual(Option.some(8));
       expect(result.allocatedAtMargin).toEqual(Option.some(50));
-      expect(Option.map(result.weightedAveragePrice, (p) => Math.round(p * 100) / 100)).toEqual(
-        Option.some(9.33),
-      );
+      expect(
+        Option.map(result.weightedAveragePrice, (position) => Math.round(position * 100) / 100),
+      ).toEqual(Option.some(9.33));
       expect(result.coverage).toBeCloseTo(5 / 3);
     }),
   );
@@ -44,14 +46,14 @@ describe("run", () => {
   it.effect("prices at the best rejected bid under first-rejected pricing", () =>
     Effect.gen(function* () {
       const vickrey = yield* Auction.run({ supply: 1, pricing: Auction.firstRejected }, [
-        bid(A, 1, 120),
-        bid(B, 1, 100),
+        bid(firstActorId, 1, 120),
+        bid(secondActorId, 1, 100),
       ]);
       expect(prices(vickrey)).toEqual([Option.some(100), Option.none()]);
       // A bid below the reserve never competed, so the winner pays the reserve.
       const reserved = yield* Auction.run(
         { supply: 1, pricing: Auction.firstRejected, reserve: 110 },
-        [bid(A, 1, 120), bid(B, 1, 100)],
+        [bid(firstActorId, 1, 120), bid(secondActorId, 1, 100)],
       );
       expect(prices(reserved)).toEqual([Option.some(110), Option.none()]);
     }),
@@ -71,13 +73,13 @@ describe("run", () => {
   it.effect("fills marginal bids whole by lot when asked", () =>
     Effect.gen(function* () {
       const result = yield* Auction.run({ supply: 2, rationing: "ByLot" }, [
-        bid(A, 2, 5),
-        bid(B, 2, 5),
+        bid(firstActorId, 2, 5),
+        bid(secondActorId, 2, 5),
       ]).pipe(Effect.provideService(TieBreak.TieBreak, TieBreak.first));
       expect(allocated(result)).toEqual([2, 0]);
       const refused = yield* Auction.run({ supply: 2, rationing: "ByLot" }, [
-        bid(A, 2, 5),
-        bid(B, 2, 5),
+        bid(firstActorId, 2, 5),
+        bid(secondActorId, 2, 5),
       ]).pipe(Effect.provideService(TieBreak.TieBreak, TieBreak.refuse), Effect.flip);
       expect(refused._tag).toBe("TieUnresolved");
     }),
@@ -85,7 +87,11 @@ describe("run", () => {
 
   it.effect("shares the margin pro rata in whole units, ties to the tie rule", () =>
     Effect.gen(function* () {
-      const tied = [bid(A, 100, 4), bid(B, 100, 4), bid(C, 100, 4)];
+      const tied = [
+        bid(firstActorId, 100, 4),
+        bid(secondActorId, 100, 4),
+        bid(thirdActorId, 100, 4),
+      ];
       const first = yield* Auction.run({ supply: 200, unit: 100 }, tied).pipe(
         Effect.provideService(TieBreak.TieBreak, TieBreak.first),
       );
@@ -96,15 +102,15 @@ describe("run", () => {
       );
       expect(refused).toMatchObject({
         context: { _tag: "ProRataRounding", price: 4 },
-        tied: Arr.map(tied, (tiedBid, index) => ({ index, bid: tiedBid })),
+        tied: Array.map(tied, (tiedBid, index) => ({ index, bid: tiedBid })),
       });
       // Exact shares of 1.125, 0.75, 0.75 and 0.375 units: A's one unit,
       // then the two left over to B and C, the largest remainders.
       const uneven = yield* Auction.run({ supply: 300, unit: 100 }, [
-        bid(A, 300, 4),
-        bid(B, 200, 4),
-        bid(C, 200, 4),
-        bid(A, 100, 4),
+        bid(firstActorId, 300, 4),
+        bid(secondActorId, 200, 4),
+        bid(thirdActorId, 200, 4),
+        bid(firstActorId, 100, 4),
       ]).pipe(Effect.provideService(TieBreak.TieBreak, TieBreak.refuse));
       expect(allocated(uneven)).toEqual([100, 100, 100, 0]);
     }),
@@ -127,15 +133,19 @@ describe("run", () => {
       expect(supply).toMatchObject({ reason: { _tag: "InvalidSupply", supply: 0, unit: 1 } });
       const noUnit = yield* Effect.flip(Auction.run({ supply: 1, unit: 0 }, []));
       expect(noUnit).toMatchObject({ reason: { _tag: "InvalidUnit", unit: 0 } });
-      const unit = yield* Effect.flip(Auction.run({ supply: 10, unit: 5 }, [bid(A, 7, 1)]));
+      const unit = yield* Effect.flip(
+        Auction.run({ supply: 10, unit: 5 }, [bid(firstActorId, 7, 1)]),
+      );
       expect(unit).toMatchObject({
         index: 0,
         reason: { _tag: "InvalidQuantity", quantity: 7, unit: 5, minimum: 5 },
       });
-      const price = yield* Effect.flip(Auction.run({ supply: 10 }, [bid(A, 1, 1), bid(B, 1, NaN)]));
+      const price = yield* Effect.flip(
+        Auction.run({ supply: 10 }, [bid(firstActorId, 1, 1), bid(secondActorId, 1, NaN)]),
+      );
       expect(price).toMatchObject({ index: 1, reason: { _tag: "InvalidPrice", price: NaN } });
       const minimum = yield* Effect.flip(
-        Auction.run({ supply: 10, minimumBid: 2 }, [bid(A, 1, 1)]),
+        Auction.run({ supply: 10, minimumBid: 2 }, [bid(firstActorId, 1, 1)]),
       );
       expect(minimum._tag).toBe("InvalidBid");
     }),
@@ -155,7 +165,7 @@ describe("run", () => {
         ];
         const reasons = yield* Effect.forEach(
           settings,
-          (auction) => reasonOf(Auction.run(auction, [bid(A, -5, 1)])),
+          (auction) => reasonOf(Auction.run(auction, [bid(firstActorId, -5, 1)])),
           { concurrency: 1 },
         );
         expect(reasons).toEqual([
@@ -171,12 +181,12 @@ describe("run", () => {
   it.effect("fills lots in the order drawn, the last one partly", () =>
     Effect.gen(function* () {
       const lastFirst: TieBreak.Rule = {
-        choose: (tied) => Effect.succeed(Arr.lastNonEmpty(tied)),
+        choose: (tied) => Effect.succeed(Array.lastNonEmpty(tied)),
       };
       const result = yield* Auction.run({ supply: 4, rationing: "ByLot" }, [
-        bid(A, 2, 5),
-        bid(B, 3, 5),
-        bid(C, 3, 5),
+        bid(firstActorId, 2, 5),
+        bid(secondActorId, 3, 5),
+        bid(thirdActorId, 3, 5),
       ]).pipe(Effect.provideService(TieBreak.TieBreak, lastFirst));
       expect(allocated(result)).toEqual([0, 1, 3]);
     }),
@@ -185,17 +195,17 @@ describe("run", () => {
 
 describe("run at scale", () => {
   // More bids than a call takes arguments.
-  const n = 200_000;
+  const count = 200_000;
 
   it.effect("clears a tender of 200,000 bids at distinct prices", () =>
     Effect.gen(function* () {
       const result = yield* Auction.run(
-        { supply: n - 1, pricing: Auction.firstRejected },
-        Arr.makeBy(n, (i) => bid(A, 1, i)),
+        { supply: count - 1, pricing: Auction.firstRejected },
+        Array.makeBy(count, (index) => bid(firstActorId, 1, index)),
       );
-      expect(result.allocated).toBe(n - 1);
+      expect(result.allocated).toBe(count - 1);
       expect(result.marginalPrice).toEqual(Option.some(1));
-      expect(result.allocations[n - 1]?.price).toEqual(Option.some(0));
+      expect(result.allocations[count - 1]?.price).toEqual(Option.some(0));
     }),
   );
 
@@ -203,10 +213,10 @@ describe("run at scale", () => {
     Effect.gen(function* () {
       // One unit each, and the one left over to the first.
       const result = yield* Auction.run(
-        { supply: n + 1 },
-        Arr.makeBy(n, () => bid(A, 2, 5)),
+        { supply: count + 1 },
+        Array.makeBy(count, () => bid(firstActorId, 2, 5)),
       ).pipe(Effect.provideService(TieBreak.TieBreak, TieBreak.first));
-      expect(result.allocated).toBe(n + 1);
+      expect(result.allocated).toBe(count + 1);
       expect(result.allocations[0]?.allocated).toBe(2);
       expect(result.allocations[1]?.allocated).toBe(1);
     }),
@@ -218,13 +228,15 @@ describe("run at scale", () => {
         ["ProRata", "ByLot"] as const,
         (rationing) =>
           Auction.run(
-            { supply: n / 2, rationing },
-            Arr.makeBy(n, () => bid(A, 1, 5)),
+            { supply: count / 2, rationing },
+            Array.makeBy(count, () => bid(firstActorId, 1, 5)),
           ),
         { concurrency: 1 },
       );
-      Arr.forEach(results, (result) => {
-        expect(Arr.filter(allocated(result), (quantity) => quantity === 1)).toHaveLength(n / 2);
+      Array.forEach(results, (result) => {
+        expect(Array.filter(allocated(result), (quantity) => quantity === 1)).toHaveLength(
+          count / 2,
+        );
       });
     }),
   );
@@ -235,9 +247,9 @@ describe("mechanism", () => {
     Effect.gen(function* () {
       const result = yield* Choice.run(
         Auction.mechanism({ supply: 1, pricing: Auction.firstRejected }),
-        [A, B, C],
+        [firstActorId, secondActorId, thirdActorId],
         "bid",
-        ({ actor }) => Effect.succeed(bid(actor, 1, actor === B ? 90 : 50)),
+        ({ actor }) => Effect.succeed(bid(actor, 1, actor === secondActorId ? 90 : 50)),
       );
       expect(allocated(result)).toEqual([0, 1, 0]);
       expect(prices(result)[1]).toEqual(Option.some(50));
@@ -246,18 +258,26 @@ describe("mechanism", () => {
 });
 
 // A values the item at 75, B at 95 and C at 60.
-const truthful = Auction.truthful((bidder) => (bidder === A ? 75 : bidder === B ? 95 : 60));
+const truthful = Auction.truthful((bidder) =>
+  bidder === firstActorId ? 75 : bidder === secondActorId ? 95 : 60,
+);
 
 describe("dutch", () => {
-  const clock: Auction.Clock = { bidders: [A, B, C], start: 100, step: 10, floor: 50, supply: 2 };
+  const clock: Auction.Clock = {
+    bidders: [firstActorId, secondActorId, thirdActorId],
+    start: 100,
+    step: 10,
+    floor: 50,
+    supply: 2,
+  };
 
   it.effect("sells to each bidder as the price falls to its value", () =>
     Effect.gen(function* () {
       const result = yield* Auction.dutch(clock, truthful);
       expect(result).toEqual({
         sales: [
-          { bidder: B, quantity: 1, price: 90 },
-          { bidder: A, quantity: 1, price: 70 },
+          { bidder: secondActorId, quantity: 1, price: 90 },
+          { bidder: firstActorId, quantity: 1, price: 70 },
         ],
         unsold: 0,
       });
@@ -267,7 +287,7 @@ describe("dutch", () => {
   it.effect("leaves the supply unsold when the floor is reached", () =>
     Effect.gen(function* () {
       const result = yield* Auction.dutch({ ...clock, floor: 80, supply: 3 }, truthful);
-      expect(result.sales).toEqual([{ bidder: B, quantity: 1, price: 90 }]);
+      expect(result.sales).toEqual([{ bidder: secondActorId, quantity: 1, price: 90 }]);
       expect(result.unsold).toBe(2);
     }),
   );
@@ -278,7 +298,7 @@ describe("dutch", () => {
       const first = yield* Auction.dutch({ ...clock, supply: 1 }, twins).pipe(
         Effect.provideService(TieBreak.TieBreak, TieBreak.first),
       );
-      expect(first.sales).toEqual([{ bidder: A, quantity: 1, price: 90 }]);
+      expect(first.sales).toEqual([{ bidder: firstActorId, quantity: 1, price: 90 }]);
       const refused = yield* Auction.dutch({ ...clock, supply: 1 }, twins).pipe(
         Effect.provideService(TieBreak.TieBreak, TieBreak.refuse),
         Effect.flip,
@@ -297,8 +317,8 @@ describe("dutch", () => {
         ),
       ).pipe(Effect.provideService(TieBreak.TieBreak, TieBreak.first));
       expect(result.sales).toEqual([
-        { bidder: A, quantity: 2, price: 90 },
-        { bidder: B, quantity: 1, price: 90 },
+        { bidder: firstActorId, quantity: 2, price: 90 },
+        { bidder: secondActorId, quantity: 1, price: 90 },
       ]);
     }),
   );
@@ -309,7 +329,7 @@ describe("dutch", () => {
         Auction.dutch(clock, () => Effect.succeed(Auction.ClockResponse.Stay())),
       );
       expect(stay).toMatchObject({
-        bidder: A,
+        bidder: firstActorId,
         reason: { _tag: "NotAnOption", auction: "Dutch", response: "Stay" },
       });
       const tooMany = yield* Effect.flip(
@@ -323,23 +343,30 @@ describe("dutch", () => {
 });
 
 describe("english", () => {
-  const clock: Auction.Clock = { bidders: [A, B, C], start: 50, step: 10 };
+  const clock: Auction.Clock = {
+    bidders: [firstActorId, secondActorId, thirdActorId],
+    start: 50,
+    step: 10,
+  };
 
   it.effect("sells to the last bidder in at the price it was left alone at", () =>
     Effect.gen(function* () {
       // C drops out at 70, A at 80; B is alone at 80.
       const result = yield* Auction.english(clock, truthful);
-      expect(result).toEqual({ sales: [{ bidder: B, quantity: 1, price: 80 }], unsold: 0 });
+      expect(result).toEqual({
+        sales: [{ bidder: secondActorId, quantity: 1, price: 80 }],
+        unsold: 0,
+      });
     }),
   );
 
   it.effect("draws between bidders who all drop out at once, at the last price they held", () =>
     Effect.gen(function* () {
-      const twins = Auction.truthful((bidder) => (bidder === C ? 0 : 75));
+      const twins = Auction.truthful((bidder) => (bidder === thirdActorId ? 0 : 75));
       const result = yield* Auction.english(clock, twins).pipe(
         Effect.provideService(TieBreak.TieBreak, TieBreak.first),
       );
-      expect(result.sales).toEqual([{ bidder: A, quantity: 1, price: 70 }]);
+      expect(result.sales).toEqual([{ bidder: firstActorId, quantity: 1, price: 70 }]);
     }),
   );
 
@@ -359,7 +386,7 @@ describe("english", () => {
         Auction.english(clock, () => Effect.succeed(Auction.ClockResponse.Take({ quantity: 1 }))),
       );
       expect(take).toMatchObject({
-        bidder: A,
+        bidder: firstActorId,
         reason: { _tag: "NotAnOption", auction: "English", response: "Take" },
       });
     }),
@@ -373,7 +400,7 @@ const reasonOf = <X, E>(auction: Effect.Effect<X, Auction.InvalidAuction | E>) =
   );
 
 describe("clock settings", () => {
-  const clock: Auction.Clock = { bidders: [A, B], start: 50, step: 10 };
+  const clock: Auction.Clock = { bidders: [firstActorId, secondActorId], start: 50, step: 10 };
   it.effect("rejects settings under which neither auction could finish", () =>
     Effect.gen(function* () {
       const settings: ReadonlyArray<Auction.Clock> = [
@@ -383,7 +410,7 @@ describe("clock settings", () => {
         // At 1e20 the next number is 16,384 away.
         { ...clock, start: 1e20 },
         { ...clock, start: NaN },
-        { ...clock, bidders: [A, B, A] },
+        { ...clock, bidders: [firstActorId, secondActorId, firstActorId] },
       ];
       const expected = [
         { _tag: "InvalidStep", step: 0 },
@@ -391,15 +418,19 @@ describe("clock settings", () => {
         { _tag: "InvalidStep", step: Infinity },
         { _tag: "InvalidStep", step: 10 },
         { _tag: "InvalidStart", start: NaN },
-        { _tag: "DuplicateBidder", bidder: A },
+        { _tag: "DuplicateBidder", bidder: firstActorId },
       ];
-      const dutch = yield* Effect.forEach(settings, (c) => reasonOf(Auction.dutch(c, truthful)), {
-        concurrency: 1,
-      });
+      const dutch = yield* Effect.forEach(
+        settings,
+        (setting) => reasonOf(Auction.dutch(setting, truthful)),
+        {
+          concurrency: 1,
+        },
+      );
       expect(dutch).toEqual(expected);
       const english = yield* Effect.forEach(
         settings,
-        (c) => reasonOf(Auction.english(c, truthful)),
+        (setting) => reasonOf(Auction.english(setting, truthful)),
         { concurrency: 1 },
       );
       expect(english).toEqual(expected);
@@ -426,24 +457,26 @@ describe("errors", () => {
       { _tag: "InvalidStart", start: NaN },
       { _tag: "InvalidStep", step: 0 },
       { _tag: "InvalidFloor", floor: 60, start: 50 },
-      { _tag: "DuplicateBidder", bidder: A },
+      { _tag: "DuplicateBidder", bidder: firstActorId },
     ];
-    expect(Arr.map(auctions, (reason) => new Auction.InvalidAuction({ reason }).message)).toEqual([
-      "the unit must be positive, not 0",
-      "the supply must be a positive whole number of units of 5, not 7",
-      "the reserve must be a number, not NaN",
-      "the minimum bid must be a positive whole number of units of 5, not 7",
-      "the opening price must be finite, not NaN",
-      "the step must be positive and move the price, not 0",
-      "the floor must be finite and at most the opening price 50, not 60",
-      "bidder A is listed twice",
-    ]);
+    expect(Array.map(auctions, (reason) => new Auction.InvalidAuction({ reason }).message)).toEqual(
+      [
+        "the unit must be positive, not 0",
+        "the supply must be a positive whole number of units of 5, not 7",
+        "the reserve must be a number, not NaN",
+        "the minimum bid must be a positive whole number of units of 5, not 7",
+        "the opening price must be finite, not NaN",
+        "the step must be positive and move the price, not 0",
+        "the floor must be finite and at most the opening price 50, not 60",
+        "bidder A is listed twice",
+      ],
+    );
     const rejected: ReadonlyArray<Auction.InvalidBidReason> = [
       { _tag: "InvalidPrice", price: NaN },
       { _tag: "InvalidQuantity", quantity: 7, unit: 5, minimum: 10 },
     ];
     expect(
-      Arr.map(rejected, (reason, index) => new Auction.InvalidBid({ index, reason }).message),
+      Array.map(rejected, (reason, index) => new Auction.InvalidBid({ index, reason }).message),
     ).toEqual([
       "bid 0: the price must be a finite number, not NaN",
       "bid 1: the quantity must be a whole number of units of 5, at least 10, not 7",
@@ -454,7 +487,10 @@ describe("errors", () => {
       { _tag: "InvalidTake", quantity: 3, remaining: 2 },
     ];
     expect(
-      Arr.map(answers, (reason) => new Auction.InvalidClockResponse({ bidder: A, reason }).message),
+      Array.map(
+        answers,
+        (reason) => new Auction.InvalidClockResponse({ bidder: firstActorId, reason }).message,
+      ),
     ).toEqual([
       "bidder A: Stay is not an answer in a Dutch auction",
       "bidder A: Take is not an answer in an English auction",

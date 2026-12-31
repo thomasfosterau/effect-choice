@@ -8,7 +8,7 @@
  * the rookie and mid-season drafts, live trading during the draft, and the
  * limits on which picks may pay for a bid, which change from year to year.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -51,19 +51,19 @@ export const draftOrder = (
     season.runnerUp,
     season.premier,
   ];
-  const reverseLadder = Arr.reverse(season.ladder);
+  const reverseLadder = Array.reverse(season.ladder);
   const inReverseLadderOrder = (clubs: ReadonlyArray<Choice.ActorId>) =>
-    Arr.filter(reverseLadder, (club) => Arr.contains(clubs, club));
-  if (Arr.dedupe(finalists).length !== finalists.length) {
+    Array.filter(reverseLadder, (club) => Array.contains(clubs, club));
+  if (Array.dedupe(finalists).length !== finalists.length) {
     return Effect.fail(
       new InvalidAflDraft({ reason: "a club is listed among the finalists twice" }),
     );
   }
-  if (!Arr.every(finalists, (club) => Arr.contains(season.ladder, club))) {
+  if (!Array.every(finalists, (club) => Array.contains(season.ladder, club))) {
     return Effect.fail(new InvalidAflDraft({ reason: "every finalist must be on the ladder" }));
   }
   return Effect.succeed([
-    ...Arr.filter(reverseLadder, (club) => !Arr.contains(finalists, club)),
+    ...Array.filter(reverseLadder, (club) => !Array.contains(finalists, club)),
     ...inReverseLadderOrder(season.eliminationFinalLosers),
     ...inReverseLadderOrder(season.semiFinalLosers),
     ...inReverseLadderOrder(season.preliminaryFinalLosers),
@@ -84,7 +84,7 @@ const dvi2015: ReadonlyArray<number> = [
  * introduced in 2015: 3,000 for pick 1, falling to 9 for pick 73, then 0.
  */
 export const draftValueIndex = (number: number): number =>
-  Option.getOrElse(Arr.get(dvi2015, number - 1), () => 0);
+  Option.getOrElse(Array.get(dvi2015, number - 1), () => 0);
 
 /** Where an AFL Commission priority pick falls. */
 export type Placement = "StartOfFirstRound" | "EndOfFirstRound" | "EndOfSecondRound";
@@ -129,7 +129,7 @@ type AflPick = Draft.Pick<"Regular" | "Priority">;
 /** After the last pick of `round`. */
 const endOfRound = (picks: ReadonlyArray<Draft.Pick>, round: number): number =>
   Option.match(
-    Arr.findLastIndex(picks, (pick) => pick.round === round),
+    Array.findLastIndex(picks, (pick) => pick.round === round),
     {
       onNone: () => picks.length,
       onSome: (index) => index + 1,
@@ -164,7 +164,7 @@ export const toDraft = (
     yield* validate(afl.rounds, discount);
     const order = yield* draftOrder(afl.season);
     const regular: ReadonlyArray<AflPick> = Draft.linear(order, afl.rounds);
-    const prioritised = Arr.reduce(afl.priorityPicks ?? [], regular, (picks, priority) =>
+    const prioritised = Array.reduce(afl.priorityPicks ?? [], regular, (picks, priority) =>
       Draft.insert(picks, placeAt[priority.placement](picks), [
         {
           round: roundOf[priority.placement],
@@ -187,13 +187,14 @@ export const toDraft = (
           trade.club,
         ),
     );
+
     return {
       picks,
       players: afl.players,
-      claims: Arr.map(afl.nominations ?? [], (n) => ({
-        player: n.player,
-        team: n.club,
-        kind: n.kind,
+      claims: Array.map(afl.nominations ?? [], (nomination) => ({
+        player: nomination.player,
+        team: nomination.club,
+        kind: nomination.kind,
       })),
       matching: Draft.matchWithPoints({ points: afl.points ?? draftValueIndex, discount }),
     };

@@ -1,34 +1,34 @@
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { describe, expect } from "vite-plus/test";
 import { Choice, Draft } from "@thomasfosterau/effect-choice";
 import * as AflDraft from "../../examples/afl-draft.ts";
 
-const A = Choice.ActorId("A");
-const B = Choice.ActorId("B");
-const C = Choice.ActorId("C");
-const D = Choice.ActorId("D");
-const E = Choice.ActorId("E");
-const F = Choice.ActorId("F");
-const G = Choice.ActorId("G");
-const H = Choice.ActorId("H");
-const I = Choice.ActorId("I");
-const J = Choice.ActorId("J");
-const players = Arr.map(Arr.range(1, 50), (n) => Choice.AlternativeId(`p${n}`));
-const player = (n: number) => Choice.AlternativeId(`p${n}`);
+const actorId = Choice.ActorId("A");
+const actorIdResult = Choice.ActorId("B");
+const third = Choice.ActorId("C");
+const fourth = Choice.ActorId("D");
+const entry = Choice.ActorId("E");
+const field = Choice.ActorId("F");
+const group = Choice.ActorId("G");
+const handle = Choice.ActorId("H");
+const item = Choice.ActorId("I");
+const other = Choice.ActorId("J");
+const players = Array.map(Array.range(1, 50), (count) => Choice.AlternativeId(`p${count}`));
+const player = (count: number) => Choice.AlternativeId(`p${count}`);
 
 // A ten-club league: A to H make the finals, and G wins the flag from seventh.
 const season: AflDraft.Season = {
-  ladder: [A, B, C, D, E, F, G, H, I, J],
-  eliminationFinalLosers: [F, H],
-  semiFinalLosers: [D, E],
-  preliminaryFinalLosers: [B, C],
-  runnerUp: A,
-  premier: G,
+  ladder: [actorId, actorIdResult, third, fourth, entry, field, group, handle, item, other],
+  eliminationFinalLosers: [field, handle],
+  semiFinalLosers: [fourth, entry],
+  preliminaryFinalLosers: [actorIdResult, third],
+  runnerUp: actorId,
+  premier: group,
 };
-const order = [J, I, H, F, E, D, C, B, A, G];
+const order = [other, item, handle, field, entry, fourth, third, actorIdResult, actorId, group];
 const bigBoard = Draft.byRanking(() => players);
 
 describe("draftOrder", () => {
@@ -40,10 +40,12 @@ describe("draftOrder", () => {
 
   it.effect("rejects an inconsistent season", () =>
     Effect.gen(function* () {
-      const twice = yield* Effect.flip(AflDraft.draftOrder({ ...season, semiFinalLosers: [D, F] }));
+      const twice = yield* Effect.flip(
+        AflDraft.draftOrder({ ...season, semiFinalLosers: [fourth, field] }),
+      );
       expect(twice._tag).toBe("InvalidAflDraft");
       const missing = yield* Effect.flip(
-        AflDraft.draftOrder({ ...season, ladder: Arr.drop(season.ladder, 1) }),
+        AflDraft.draftOrder({ ...season, ladder: Array.drop(season.ladder, 1) }),
       );
       expect(missing._tag).toBe("InvalidAflDraft");
     }),
@@ -64,27 +66,27 @@ describe("run", () => {
     season,
     rounds: 4,
     players,
-    priorityPicks: [{ club: I, placement: "StartOfFirstRound" }],
-    trades: [{ round: 1, originalClub: H, club: B }],
-    nominations: [{ player: player(3), club: A, kind: "Academy" }],
+    priorityPicks: [{ club: item, placement: "StartOfFirstRound" }],
+    trades: [{ round: 1, originalClub: handle, club: actorIdResult }],
+    nominations: [{ player: player(3), club: actorId, kind: "Academy" }],
   };
 
   it.effect("runs priority and traded picks in order", () =>
     Effect.gen(function* () {
       const result = yield* AflDraft.run({ ...draft, nominations: [] }, bigBoard);
-      expect(Arr.map(Arr.take(result.selections, 12), (s) => s.team)).toEqual([
-        I,
-        J,
-        I,
-        B,
-        F,
-        E,
-        D,
-        C,
-        B,
-        A,
-        G,
-        J,
+      expect(Array.map(Array.take(result.selections, 12), (selection) => selection.team)).toEqual([
+        item,
+        other,
+        item,
+        actorIdResult,
+        field,
+        entry,
+        fourth,
+        third,
+        actorIdResult,
+        actorId,
+        group,
+        other,
       ]);
       expect(result.selections).toHaveLength(41);
       expect(result.undrafted).toHaveLength(9);
@@ -95,11 +97,11 @@ describe("run", () => {
     Effect.gen(function* () {
       const result = yield* AflDraft.run(draft, bigBoard);
       // I bids on A's academy player with pick 3; A matches, and I picks again.
-      expect(Arr.take(result.selections, 4)).toEqual([
-        { number: 1, round: 1, team: I, player: player(1), matchedBidBy: Option.none() },
-        { number: 2, round: 1, team: J, player: player(2), matchedBidBy: Option.none() },
-        { number: 3, round: 1, team: A, player: player(3), matchedBidBy: Option.some(I) },
-        { number: 4, round: 1, team: I, player: player(4), matchedBidBy: Option.none() },
+      expect(Array.take(result.selections, 4)).toEqual([
+        { number: 1, round: 1, team: item, player: player(1), matchedBidBy: Option.none() },
+        { number: 2, round: 1, team: other, player: player(2), matchedBidBy: Option.none() },
+        { number: 3, round: 1, team: actorId, player: player(3), matchedBidBy: Option.some(item) },
+        { number: 4, round: 1, team: item, player: player(4), matchedBidBy: Option.none() },
       ]);
       // Pick 3 is worth 2,234 points, so A owes 1,787. Its first-round pick
       // (now 11, 1,329 points) goes; its second-round pick (21, 878 points)
@@ -107,7 +109,7 @@ describe("run", () => {
       // than its remaining 420 points.
       expect(result.payments).toEqual([
         {
-          team: A,
+          team: actorId,
           player: player(3),
           cost: 1787,
           surrendered: [11],
@@ -116,9 +118,9 @@ describe("run", () => {
         },
       ]);
       expect(
-        Arr.map(
-          Arr.filter(result.selections, (s) => s.team === A),
-          (s) => s.number,
+        Array.map(
+          Array.filter(result.selections, (selection) => selection.team === actorId),
+          (selection) => selection.number,
         ),
       ).toEqual([3, 29, 39, 41]);
       expect(result.deficits).toEqual({});
@@ -137,7 +139,7 @@ describe("run", () => {
       expect(result.selections[2]).toEqual({
         number: 3,
         round: 1,
-        team: I,
+        team: item,
         player: player(3),
         matchedBidBy: Option.none(),
       });
@@ -151,7 +153,7 @@ describe("run", () => {
         {
           ...draft,
           rounds: 1,
-          trades: [{ round: 1, originalClub: A, club: B }],
+          trades: [{ round: 1, originalClub: actorId, club: actorIdResult }],
         },
         Draft.byRanking(
           () => players,
@@ -167,13 +169,15 @@ describe("run", () => {
     Effect.gen(function* () {
       const result = yield* AflDraft.run(
         { ...draft, rounds: 1 },
-        Draft.byRanking((club) => (club === A ? [player(3)] : Arr.drop(players, 3))),
+        Draft.byRanking((club) => (club === actorId ? [player(3)] : Array.drop(players, 3))),
       );
-      expect(Arr.findFirst(result.selections, (s) => s.player === player(3))).toEqual(
+      expect(
+        Array.findFirst(result.selections, (selection) => selection.player === player(3)),
+      ).toEqual(
         Option.some({
           number: 10,
           round: 1,
-          team: A,
+          team: actorId,
           player: player(3),
           matchedBidBy: Option.none(),
         }),
@@ -185,9 +189,9 @@ describe("run", () => {
     Effect.gen(function* () {
       const result = yield* AflDraft.run(
         { ...draft, nominations: [] },
-        Draft.byRanking((club) => (club === J ? [] : players)),
+        Draft.byRanking((club) => (club === other ? [] : players)),
       );
-      expect(Arr.filter(result.selections, (s) => s.team === J)).toEqual([]);
+      expect(Array.filter(result.selections, (selection) => selection.team === other)).toEqual([]);
       expect(result.selections).toHaveLength(37);
     }),
   );
@@ -199,7 +203,7 @@ describe("run", () => {
           Effect.succeed({ _tag: "Select", player: Choice.AlternativeId("nobody") }),
         ),
       );
-      expect(unavailable).toMatchObject({ _tag: "InvalidResponse", team: I });
+      expect(unavailable).toMatchObject({ _tag: "InvalidResponse", team: item });
       const noBid = yield* Effect.flip(
         AflDraft.run(draft, () => Effect.succeed(Draft.Response.Match())),
       );
@@ -212,11 +216,11 @@ describe("run", () => {
       const errors = yield* Effect.forEach(
         [
           { ...draft, rounds: 0 },
-          { ...draft, trades: [{ round: 5, originalClub: A, club: B }] },
+          { ...draft, trades: [{ round: 5, originalClub: actorId, club: actorIdResult }] },
           {
             ...draft,
             nominations: [
-              { player: Choice.AlternativeId("nobody"), club: A, kind: "FatherSon" as const },
+              { player: Choice.AlternativeId("nobody"), club: actorId, kind: "FatherSon" as const },
             ],
           },
           { ...draft, discount: 2 },
@@ -224,7 +228,7 @@ describe("run", () => {
         (invalid) => Effect.flip(AflDraft.run(invalid, bigBoard)),
         { concurrency: 1 },
       );
-      expect(Arr.map(errors, (error) => error._tag)).toEqual([
+      expect(Array.map(errors, (error) => error._tag)).toEqual([
         "InvalidAflDraft",
         "InvalidDraft",
         "InvalidDraft",

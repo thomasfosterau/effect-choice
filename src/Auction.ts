@@ -27,7 +27,7 @@
  *
  * @since 0.1.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
@@ -380,20 +380,20 @@ const validate = (
 };
 
 const sumOf = (entries: ReadonlyArray<Entry>) =>
-  Arr.reduce(entries, 0, (sum, entry) => sum + entry.bid.quantity);
+  Array.reduce(entries, 0, (sum, entry) => sum + entry.bid.quantity);
 
 /**
  * `items` grouped by equal `value`, the groups in `order` and each in input
- * order. One pass over the sorted items: `Arr.groupWith` copies the rest of
+ * order. One pass over the sorted items: `Array.groupWith` copies the rest of
  * them for every group.
  */
 const levelsOf = <A>(
   items: ReadonlyArray<A>,
   value: (item: A) => number,
   order: Order.Order<number>,
-): ReadonlyArray<Arr.NonEmptyReadonlyArray<A>> => {
-  const levels = MutableHashMap.empty<number, Arr.NonEmptyArray<A>>();
-  Arr.forEach(Arr.sort(items, Order.mapInput(order, value)), (item) => {
+): ReadonlyArray<Array.NonEmptyReadonlyArray<A>> => {
+  const levels = MutableHashMap.empty<number, Array.NonEmptyArray<A>>();
+  Array.forEach(Array.sort(items, Order.mapInput(order, value)), (item) => {
     Option.match(MutableHashMap.get(levels, value(item)), {
       onNone: () => {
         MutableHashMap.set(levels, value(item), [item]);
@@ -403,7 +403,7 @@ const levelsOf = <A>(
       },
     });
   });
-  return Arr.fromIterable(MutableHashMap.values(levels));
+  return Array.fromIterable(MutableHashMap.values(levels));
 };
 
 /**
@@ -418,25 +418,27 @@ const proRata = (
   price: number,
 ): Effect.Effect<ReadonlyArray<Award>, TieBreak.TieUnresolved> => {
   const total = sumOf(entries);
-  const shares = Arr.map(entries, (entry) => {
+  const shares = Array.map(entries, (entry) => {
     const exact = (entry.bid.quantity * amount) / total / unit;
     return { entry, units: Math.floor(exact), remainder: exact - Math.floor(exact) };
   });
-  const leftover = Math.round(amount / unit - Arr.reduce(shares, 0, (sum, s) => sum + s.units));
+  const leftover = Math.round(
+    amount / unit - Array.reduce(shares, 0, (sum, share) => sum + share.units),
+  );
   // The shares with equal remainders, the largest remainder first.
-  const levels = levelsOf(shares, (s) => s.remainder, Order.flip(Order.Number));
-  const [, rounded] = Arr.mapAccum(levels, leftover, (left, level) => [
+  const levels = levelsOf(shares, (state) => state.remainder, Order.flip(Order.Number));
+  const [, rounded] = Array.mapAccum(levels, leftover, (left, level) => [
     left - level.length,
     TieBreak.draw(
-      Arr.map(level, (s) => s.entry),
+      Array.map(level, (state) => state.entry),
       { amount: left, context: { _tag: "ProRataRounding", price } },
     ),
   ]);
   return Effect.map(Effect.all(rounded, { concurrency: 1 }), (awarded) => {
-    const extra = HashSet.fromIterable(Arr.map(Arr.flatten(awarded), (entry) => entry.index));
-    return Arr.map(shares, (s): Award => [
-      s.entry.index,
-      (s.units + (HashSet.has(extra, s.entry.index) ? 1 : 0)) * unit,
+    const extra = HashSet.fromIterable(Array.map(Array.flatten(awarded), (entry) => entry.index));
+    return Array.map(shares, (share): Award => [
+      share.entry.index,
+      (share.units + (HashSet.has(extra, share.entry.index) ? 1 : 0)) * unit,
     ]);
   });
 };
@@ -454,7 +456,7 @@ const byLot = (
     size: (entry) => entry.bid.quantity,
   }).pipe(
     Effect.map((drawn) => {
-      const [, awards] = Arr.mapAccum(drawn, amount, (left, { index, bid }) => {
+      const [, awards] = Array.mapAccum(drawn, amount, (left, { index, bid }) => {
         const quantity = Math.min(bid.quantity, left);
         return [left - quantity, [index, quantity] as const];
       });
@@ -462,17 +464,17 @@ const byLot = (
     }),
   );
 
-/** The lowest or highest price of `entries`, by `pick`: `Arr.min` or `Arr.max`. */
+/** The lowest or highest price of `entries`, by `pick`: `Array.min` or `Array.max`. */
 const priceOf = (
   entries: ReadonlyArray<Entry>,
-  pick: (prices: Arr.NonEmptyReadonlyArray<number>, order: Order.Order<number>) => number,
+  pick: (prices: Array.NonEmptyReadonlyArray<number>, order: Order.Order<number>) => number,
 ): Option.Option<number> =>
-  Arr.match(entries, {
+  Array.match(entries, {
     onEmpty: () => Option.none(),
     onNonEmpty: (all) =>
       Option.some(
         pick(
-          Arr.map(all, (entry) => entry.bid.price),
+          Array.map(all, (entry) => entry.bid.price),
           Order.Number,
         ),
       ),
@@ -509,35 +511,38 @@ export const run = (
     const isAcceptable = (price: number) =>
       auction.reserve === undefined ||
       (better === "Highest" ? price >= auction.reserve : price <= auction.reserve);
-    const entries = Arr.map(bids, (bid, index): Entry => ({ index, bid }));
+    const entries = Array.map(bids, (bid, index): Entry => ({ index, bid }));
     // The acceptable bids grouped by price, the best price first.
     const levels = levelsOf(
-      Arr.filter(entries, (entry) => isAcceptable(entry.bid.price)),
+      Array.filter(entries, (entry) => isAcceptable(entry.bid.price)),
       (entry) => entry.bid.price,
       better === "Highest" ? Order.flip(Order.Number) : Order.Number,
     );
     const share = (auction.rationing ?? "ProRata") === "ProRata" ? proRata : byLot;
     const fill = (
-      level: Arr.NonEmptyReadonlyArray<Entry>,
+      level: Array.NonEmptyReadonlyArray<Entry>,
       left: number,
     ): Effect.Effect<ReadonlyArray<Award>, TieBreak.TieUnresolved> =>
       left <= 0
         ? Effect.succeed([])
         : sumOf(level) <= left
-          ? Effect.succeed(Arr.map(level, (entry): Award => [entry.index, entry.bid.quantity]))
+          ? Effect.succeed(Array.map(level, (entry): Award => [entry.index, entry.bid.quantity]))
           : share(level, left, unit, level[0].bid.price);
     // Each level takes what the better ones left.
-    const [remaining, fills] = Arr.mapAccum(levels, auction.supply, (left, level) => [
+    const [remaining, fills] = Array.mapAccum(levels, auction.supply, (left, level) => [
       Math.max(0, left - sumOf(level)),
       fill(level, left),
     ]);
-    const awards = HashMap.fromIterable(Arr.flatten(yield* Effect.all(fills, { concurrency: 1 })));
+    const awards = HashMap.fromIterable(
+      Array.flatten(yield* Effect.all(fills, { concurrency: 1 })),
+    );
+
     const allocatedTo = (index: number) => Option.getOrElse(HashMap.get(awards, index), () => 0);
-    const successful = Arr.filter(entries, (entry) => allocatedTo(entry.index) > 0);
-    const [best, worst] = better === "Highest" ? [Arr.max, Arr.min] : [Arr.min, Arr.max];
+    const successful = Array.filter(entries, (entry) => allocatedTo(entry.index) > 0);
+    const [best, worst] = better === "Highest" ? [Array.max, Array.min] : [Array.min, Array.max];
     const marginalPrice = priceOf(successful, worst);
     // Bids rejected for want of supply; those below the reserve never competed.
-    const rejected = Arr.filter(
+    const rejected = Array.filter(
       entries,
       (entry) => allocatedTo(entry.index) === 0 && isAcceptable(entry.bid.price),
     );
@@ -548,7 +553,7 @@ export const run = (
     }));
     const pricing = auction.pricing ?? payAsBid;
     const allocated = auction.supply - remaining;
-    const demand = Arr.reduce(bids, 0, (sum, bid) => sum + bid.quantity);
+    const demand = Array.reduce(bids, 0, (sum, bid) => sum + bid.quantity);
     return {
       supply: auction.supply,
       allocated,
@@ -556,26 +561,29 @@ export const run = (
       coverage: demand / auction.supply,
       marginalPrice,
       allocatedAtMargin: Option.map(marginalPrice, (marginal) => {
-        const atMargin = Arr.filter(entries, (entry) => entry.bid.price === marginal);
-        const got = Arr.reduce(atMargin, 0, (sum, entry) => sum + allocatedTo(entry.index));
+        const atMargin = Array.filter(entries, (entry) => entry.bid.price === marginal);
+        const got = Array.reduce(atMargin, 0, (sum, entry) => sum + allocatedTo(entry.index));
         return (got / sumOf(atMargin)) * 100;
       }),
       weightedAveragePrice:
         allocated > 0
           ? Option.some(
-              Arr.reduce(
+              Array.reduce(
                 successful,
                 0,
                 (sum, entry) => sum + allocatedTo(entry.index) * entry.bid.price,
               ) / allocated,
             )
           : Option.none(),
-      allocations: Arr.map(entries, (entry): Allocation => {
+      allocations: Array.map(entries, (entry): Allocation => {
         const quantity = allocatedTo(entry.index);
         return {
           bid: entry.bid,
           allocated: quantity,
-          price: quantity > 0 ? Option.map(clearing, (c) => pricing(entry.bid, c)) : Option.none(),
+          price:
+            quantity > 0
+              ? Option.map(clearing, (current) => pricing(entry.bid, current))
+              : Option.none(),
         };
       }),
     };
@@ -751,7 +759,7 @@ const validateClock = (
   if (!Number.isFinite(step) || !moves(start) || !moves(floor)) {
     return invalidAuction({ _tag: "InvalidStep", step });
   }
-  const repeated = Arr.findFirst(bidders, (bidder, index) => bidders.indexOf(bidder) !== index);
+  const repeated = Array.findFirst(bidders, (bidder, index) => bidders.indexOf(bidder) !== index);
   return Option.match(repeated, {
     onNone: () => Effect.void,
     onSome: (bidder) => invalidAuction({ _tag: "DuplicateBidder", bidder }),
@@ -763,7 +771,7 @@ const askedBidder = (
   bidders: ReadonlyArray<Choice.ActorId>,
   asking: number,
 ): Effect.Effect<Choice.ActorId> =>
-  Option.match(Arr.get(bidders, asking), {
+  Option.match(Array.get(bidders, asking), {
     onNone: () => Effect.die(`a clock auction was answered with no bidder at ${asking} to ask`),
     onSome: (bidder) => Effect.succeed(bidder),
   });
@@ -822,14 +830,18 @@ const settleTakes = (state: DutchState): Effect.Effect<DutchState, TieBreak.TieU
     size: ([, quantity]) => quantity,
   }).pipe(
     Effect.map((drawn) => {
-      const [remaining, sales] = Arr.mapAccum(drawn, state.remaining, (left, [bidder, wanted]) => {
-        const quantity = Math.min(wanted, left);
-        return [left - quantity, { bidder, quantity, price: state.price }];
-      });
+      const [remaining, sales] = Array.mapAccum(
+        drawn,
+        state.remaining,
+        (left, [bidder, wanted]) => {
+          const quantity = Math.min(wanted, left);
+          return [left - quantity, { bidder, quantity, price: state.price }];
+        },
+      );
       return {
         ...state,
         remaining,
-        sales: Arr.appendAll(state.sales, sales),
+        sales: Array.appendAll(state.sales, sales),
         takes: [],
         asking: 0,
         price: state.price - state.clock.step,
@@ -857,12 +869,12 @@ export const dutchProtocol: Choice.Protocol<
   next: (state) =>
     state.remaining <= 0 || state.price < (state.clock.floor ?? 0)
       ? Option.none()
-      : Option.map(Arr.get(state.clock.bidders, state.asking), (actor) => ({
+      : Option.map(Array.get(state.clock.bidders, state.asking), (actor) => ({
           actor,
           prompt: ClockPrompt.Offer({
             price: state.price,
             remaining: state.remaining,
-            bought: Arr.reduce(state.sales, 0, (sum, sale) =>
+            bought: Array.reduce(state.sales, 0, (sum, sale) =>
               sale.bidder === actor ? sum + sale.quantity : sum,
             ),
           }),
@@ -876,7 +888,7 @@ export const dutchProtocol: Choice.Protocol<
       return ClockResponse.$match(response, {
         Take: ({ quantity }) =>
           Number.isInteger(quantity) && quantity > 0 && quantity <= state.remaining
-            ? advance(Arr.append(state.takes, [bidder, quantity] as const))
+            ? advance(Array.append(state.takes, [bidder, quantity] as const))
             : Effect.fail(
                 new InvalidClockResponse({
                   bidder,
@@ -971,11 +983,11 @@ const endCall = (state: EnglishState): Effect.Effect<EnglishState, TieBreak.TieU
       price: state.price + state.clock.step,
     });
   }
-  return Arr.match(state.staying, {
+  return Array.match(state.staying, {
     onNonEmpty: ([winner]) => Effect.succeed(sold(winner, state.price)),
     // Everyone dropped out: the bidders still in at the last price tie for it.
     onEmpty: () =>
-      state.price === state.clock.start || !Arr.isReadonlyArrayNonEmpty(state.active)
+      state.price === state.clock.start || !Array.isReadonlyArrayNonEmpty(state.active)
         ? Effect.succeed({ ...state, done: true })
         : Effect.map(
             TieBreak.choose(state.active, { _tag: "EnglishAllOut", price: state.price }),
@@ -1006,7 +1018,7 @@ export const englishProtocol: Choice.Protocol<
   next: (state) =>
     state.done
       ? Option.none()
-      : Option.map(Arr.get(state.active, state.asking), (actor) => ({
+      : Option.map(Array.get(state.active, state.asking), (actor) => ({
           actor,
           prompt: ClockPrompt.Call({ price: state.price, active: state.active }),
         })),
@@ -1017,7 +1029,7 @@ export const englishProtocol: Choice.Protocol<
     };
     return Effect.flatMap(askedBidder(state.active, state.asking), (bidder) => {
       return ClockResponse.$match(response, {
-        Stay: () => advance(Arr.append(state.staying, bidder)),
+        Stay: () => advance(Array.append(state.staying, bidder)),
         Pass: () => advance(state.staying),
         Take: () =>
           Effect.fail(

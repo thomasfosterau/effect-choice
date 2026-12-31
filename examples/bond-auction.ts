@@ -15,7 +15,7 @@
  * Not modelled: non-competitive bids, limits on bids per bidder, and the
  * issuer's discretion to scale back an issue.
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -91,9 +91,11 @@ interface Schedule {
 }
 
 const schedule = (bond: Bond, settlement: DateTime.Utc): Schedule => {
-  const dates = Arr.unfold(0, (k) => {
-    const date = DateTime.subtract(bond.maturity, { months: 6 * k });
-    return DateTime.isGreaterThan(date, settlement) ? Option.some([date, k + 1]) : Option.none();
+  const dates = Array.unfold(0, (position) => {
+    const date = DateTime.subtract(bond.maturity, { months: 6 * position });
+    return DateTime.isGreaterThan(date, settlement)
+      ? Option.some([date, position + 1])
+      : Option.none();
   });
   return {
     future: dates,
@@ -117,18 +119,22 @@ const schedule = (bond: Bond, settlement: DateTime.Utc): Schedule => {
  */
 export const price = (bond: Bond, settlement: DateTime.Utc, yieldRate: number): number => {
   const { future, previous } = schedule(bond, settlement);
-  return Option.match(Arr.last(future), {
+  return Option.match(Array.last(future), {
     onNone: () => 0,
     onSome: (next) => {
-      const i = yieldRate / 200;
-      const v = 1 / (1 + i);
-      const f = days(settlement, next);
-      const d = days(previous, next);
-      const n = future.length - 1;
-      const g = bond.couponRate / 2;
-      const c = f <= 7 ? 0 : 1;
-      const annuity = i === 0 ? n : (1 - v ** n) / i;
-      return v ** (f / d) * (g * (c + annuity) + 100 * v ** n);
+      const firstQuotient = yieldRate / 200;
+      const secondQuotient = 1 / (1 + firstQuotient);
+      const firstDaysValue = days(settlement, next);
+      const secondDaysValue = days(previous, next);
+      const difference = future.length - 1;
+      const thirdQuotient = bond.couponRate / 2;
+      const third = firstDaysValue <= 7 ? 0 : 1;
+      const annuity =
+        firstQuotient === 0 ? difference : (1 - secondQuotient ** difference) / firstQuotient;
+      return (
+        secondQuotient ** (firstDaysValue / secondDaysValue) *
+        (thirdQuotient * (third + annuity) + 100 * secondQuotient ** difference)
+      );
     },
   });
 };
@@ -161,13 +167,14 @@ export const allocate = (
     }
     const auction = yield* Auction.run(
       toAuction(tender),
-      Arr.map(bids, (bid) => ({ bidder: bid.bidder, quantity: bid.faceValue, price: bid.yield })),
+      Array.map(bids, (bid) => ({ bidder: bid.bidder, quantity: bid.faceValue, price: bid.yield })),
     );
+
     return {
       auction,
-      allocations: Arr.zipWith(bids, auction.allocations, (bid, allocation): Allocation => {
-        const unitPrice = Option.map(allocation.price, (y) =>
-          round(price(tender.bond, tender.settlement, y), 3),
+      allocations: Array.zipWith(bids, auction.allocations, (bid, allocation): Allocation => {
+        const unitPrice = Option.map(allocation.price, (yValue) =>
+          round(price(tender.bond, tender.settlement, yValue), 3),
         );
         return {
           bid,
@@ -176,7 +183,7 @@ export const allocate = (
           price: unitPrice,
           consideration: Option.match(unitPrice, {
             onNone: () => 0,
-            onSome: (p) => round((allocation.allocated * p) / 100, 2),
+            onSome: (position) => round((allocation.allocated * position) / 100, 2),
           }),
         };
       }),

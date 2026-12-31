@@ -28,7 +28,7 @@
  *
  * @since 0.1.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Match from "effect/Match";
@@ -37,7 +37,7 @@ import * as MutableHashSet from "effect/MutableHashSet";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Rational from "effect/Rational";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Choice from "./Choice.ts";
 import * as TieBreak from "./TieBreak.ts";
@@ -331,7 +331,7 @@ export const hareQuota = (formal: number, seats: number): number =>
 const preferencesAmong = (ballot: Ballot, known: HashSet.HashSet<Choice.AlternativeId>): Ballot => {
   const seen = MutableHashSet.empty<Choice.AlternativeId>();
   // A repeat leaves the set the size it was.
-  return Arr.takeWhile(
+  return Array.takeWhile(
     ballot,
     (id, index) =>
       HashSet.has(known, id) && MutableHashSet.size(MutableHashSet.add(seen, id)) > index,
@@ -389,7 +389,7 @@ const votesAt = (papers: number, value: Rational.Rational): number =>
 const statusOf = (state: State, id: Choice.AlternativeId): Status => state.status[id] ?? "excluded";
 
 const continuing = (state: State): ReadonlyArray<Choice.AlternativeId> =>
-  Arr.filter(state.order, (id) => statusOf(state, id) === "continuing");
+  Array.filter(state.order, (id) => statusOf(state, id) === "continuing");
 
 const totalOf = (
   totals: Readonly<Record<Choice.AlternativeId, number>>,
@@ -406,10 +406,10 @@ interface Routed {
 
 /** Each paper moved on to its next continuing preference, grouped by candidate in ballot-paper order. */
 const route = (state: State, papers: ReadonlyArray<Paper>): Routed => {
-  const moved = Arr.getSomes(
-    Arr.map(papers, (paper) =>
+  const moved = Array.getSomes(
+    Array.map(papers, (paper) =>
       Option.map(
-        Arr.findFirstIndex(
+        Array.findFirstIndex(
           paper.ballot,
           (id, index) => index > paper.at && statusOf(state, id) === "continuing",
         ),
@@ -417,10 +417,10 @@ const route = (state: State, papers: ReadonlyArray<Paper>): Routed => {
       ),
     ),
   );
-  const groups = Arr.groupBy(moved, (paper) => paper.ballot[paper.at] ?? "");
+  const groups = Array.groupBy(moved, (paper) => paper.ballot[paper.at] ?? "");
   return {
-    to: Arr.getSomes(
-      Arr.map(state.order, (id) =>
+    to: Array.getSomes(
+      Array.map(state.order, (id) =>
         Option.map(Option.fromUndefinedOr(groups[id]), (group) => [id, group] as const),
       ),
     ),
@@ -428,8 +428,8 @@ const route = (state: State, papers: ReadonlyArray<Paper>): Routed => {
   };
 };
 
-/** The lowest or highest of some totals: `Arr.min` or `Arr.max`. */
-type Pick = (totals: Arr.NonEmptyReadonlyArray<number>, order: Order.Order<number>) => number;
+/** The lowest or highest of some totals: `Array.min` or `Array.max`. */
+type Pick = (totals: Array.NonEmptyReadonlyArray<number>, order: Order.Order<number>) => number;
 
 /**
  * Narrows `tied` to the candidates `pick` prefers at the most recent count at
@@ -437,33 +437,33 @@ type Pick = (totals: Arr.NonEmptyReadonlyArray<number>, order: Order.Order<numbe
  */
 const breakTie = (
   state: State,
-  tied: Arr.NonEmptyReadonlyArray<Choice.AlternativeId>,
+  tied: Array.NonEmptyReadonlyArray<Choice.AlternativeId>,
   pick: Pick,
   context: TieBreak.TieContext,
 ): Effect.Effect<Choice.AlternativeId, TieBreak.TieUnresolved> => {
-  const narrowed = Arr.reduceRight(state.counts, tied, (remaining, count) => {
+  const narrowed = Array.reduceRight(state.counts, tied, (remaining, count) => {
     const best = pick(
-      Arr.map(remaining, (id) => totalOf(count.totals, id)),
+      Array.map(remaining, (id) => totalOf(count.totals, id)),
       Order.Number,
     );
-    const kept = Arr.filter(remaining, (id) => totalOf(count.totals, id) === best);
-    return Arr.isReadonlyArrayNonEmpty(kept) ? kept : remaining;
+    const kept = Array.filter(remaining, (id) => totalOf(count.totals, id) === best);
+    return Array.isReadonlyArrayNonEmpty(kept) ? kept : remaining;
   });
   return TieBreak.choose(narrowed, context);
 };
 
 const extreme = (
   state: State,
-  candidates: Arr.NonEmptyReadonlyArray<Choice.AlternativeId>,
+  candidates: Array.NonEmptyReadonlyArray<Choice.AlternativeId>,
   value: (id: Choice.AlternativeId) => number,
   pick: Pick,
   context: TieBreak.TieContext,
 ): Effect.Effect<Choice.AlternativeId, TieBreak.TieUnresolved> => {
-  const best = pick(Arr.map(candidates, value), Order.Number);
-  const tied = Arr.filter(candidates, (id) => value(id) === best);
-  return Arr.isReadonlyArrayNonEmpty(tied)
+  const best = pick(Array.map(candidates, value), Order.Number);
+  const tied = Array.filter(candidates, (id) => value(id) === best);
+  return Array.isReadonlyArrayNonEmpty(tied)
     ? breakTie(state, tied, pick, context)
-    : Effect.succeed(Arr.headNonEmpty(candidates));
+    : Effect.succeed(Array.headNonEmpty(candidates));
 };
 
 /**
@@ -475,45 +475,45 @@ const highest = (
   reached: ReadonlyArray<Choice.AlternativeId>,
   places: number,
 ): Effect.Effect<ReadonlyArray<Choice.AlternativeId>, TieBreak.TieUnresolved> => {
-  const sorted = Arr.sort(reached, byTotalDescending(state));
+  const sorted = Array.sort(reached, byTotalDescending(state));
   if (sorted.length <= places) {
     return Effect.succeed(sorted);
   }
   const total = (id: Choice.AlternativeId) => totalOf(state.totals, id);
-  const last = Option.getOrElse(Option.map(Arr.get(sorted, places - 1), total), () => 0);
+  const last = Option.getOrElse(Option.map(Array.get(sorted, places - 1), total), () => 0);
   const fill = (
     tied: ReadonlyArray<Choice.AlternativeId>,
     chosen: ReadonlyArray<Choice.AlternativeId>,
   ): Effect.Effect<ReadonlyArray<Choice.AlternativeId>, TieBreak.TieUnresolved> =>
-    chosen.length >= places || !Arr.isReadonlyArrayNonEmpty(tied)
+    chosen.length >= places || !Array.isReadonlyArrayNonEmpty(tied)
       ? Effect.succeed(chosen)
-      : breakTie(state, tied, Arr.max, { _tag: "Quota", count: state.counts.length }).pipe(
+      : breakTie(state, tied, Array.max, { _tag: "Quota", count: state.counts.length }).pipe(
           Effect.flatMap((next) =>
             fill(
-              Arr.filter(tied, (id) => id !== next),
-              Arr.append(chosen, next),
+              Array.filter(tied, (id) => id !== next),
+              Array.append(chosen, next),
             ),
           ),
         );
-  const above = Arr.filter(sorted, (id) => total(id) > last);
-  const level = Arr.filter(sorted, (id) => total(id) === last);
+  const above = Array.filter(sorted, (id) => total(id) > last);
+  const level = Array.filter(sorted, (id) => total(id) === last);
   // Everyone level with the last place fits: there is no tie to settle.
   return above.length + level.length <= places
-    ? Effect.succeed(Arr.appendAll(above, level))
+    ? Effect.succeed(Array.appendAll(above, level))
     : fill(level, above);
 };
 
 /** Elects every continuing candidate at or above quota, highest total first, up to the vacancies. */
 const electAtQuota = (state: State): Effect.Effect<State, TieBreak.TieUnresolved> => {
-  const reached = Arr.filter(continuing(state), (id) => totalOf(state.totals, id) >= state.quota);
+  const reached = Array.filter(continuing(state), (id) => totalOf(state.totals, id) >= state.quota);
   return Effect.map(highest(state, reached, state.seats - state.elected.length), (room) =>
-    Arr.isReadonlyArrayEmpty(room)
+    Array.isReadonlyArrayEmpty(room)
       ? state
       : {
           ...markElected(state, room),
-          surpluses: Arr.appendAll(
+          surpluses: Array.appendAll(
             state.surpluses,
-            Arr.filter(room, (id) => totalOf(state.totals, id) > state.quota),
+            Array.filter(room, (id) => totalOf(state.totals, id) > state.quota),
           ),
         },
   );
@@ -527,9 +527,9 @@ interface Group {
 
 /** The value every group carries, if they all carry the same one. */
 const commonValue = (groups: ReadonlyArray<Group>): Option.Option<Rational.Rational> =>
-  Arr.match(
-    Arr.dedupeWith(
-      Arr.map(groups, (group) => group.value),
+  Array.match(
+    Array.dedupeWith(
+      Array.map(groups, (group) => group.value),
       Rational.equals,
     ),
     {
@@ -546,27 +546,27 @@ const transfer = (
   groups: ReadonlyArray<Group>,
   votes: number,
 ): Effect.Effect<State, TieBreak.TieUnresolved> => {
-  const moves = Arr.flatMap(groups, (group) =>
-    Arr.map(route(state, group.papers).to, ([id, papers]) => ({
+  const moves = Array.flatMap(groups, (group) =>
+    Array.map(route(state, group.papers).to, ([id, papers]) => ({
       id,
       parcel: { papers, value: group.value, votes: votesAt(papers.length, group.value) },
     })),
   );
-  const gains = R.map(
-    Arr.groupBy(moves, (move) => move.id),
-    (all) => Arr.reduce(all, 0, (sum, move) => sum + move.parcel.votes),
+  const gains = Record.map(
+    Array.groupBy(moves, (move) => move.id),
+    (all) => Array.reduce(all, 0, (sum, move) => sum + move.parcel.votes),
   );
-  const moved = Arr.reduce(moves, 0, (sum, move) => sum + move.parcel.votes);
+  const moved = Array.reduce(moves, 0, (sum, move) => sum + move.parcel.votes);
   const changes: Record<Choice.AlternativeId, number> = Option.match(from, {
     onNone: () => gains,
     onSome: (id) => ({ ...gains, [id]: -votes }),
   });
-  const totals = R.fromEntries(
-    Arr.map(state.order, (id) => [id, totalOf(state.totals, id) + (changes[id] ?? 0)] as const),
+  const totals = Record.fromEntries(
+    Array.map(state.order, (id) => [id, totalOf(state.totals, id) + (changes[id] ?? 0)] as const),
   );
-  const parcels = Arr.reduce(moves, state.parcels, (all, move) => ({
+  const parcels = Array.reduce(moves, state.parcels, (all, move) => ({
     ...all,
-    [move.id]: Arr.append(all[move.id] ?? [], move.parcel),
+    [move.id]: Array.append(all[move.id] ?? [], move.parcel),
   }));
   const setAside = state.setAside + votes - moved;
   return electAtQuota({
@@ -574,7 +574,7 @@ const transfer = (
     totals,
     parcels,
     setAside,
-    counts: Arr.append(state.counts, {
+    counts: Array.append(state.counts, {
       number: state.counts.length + 1,
       action,
       changes,
@@ -585,7 +585,7 @@ const transfer = (
   });
 };
 
-const papersIn = (all: ReadonlyArray<Parcel>) => Arr.flatMap(all, (parcel) => parcel.papers);
+const papersIn = (all: ReadonlyArray<Parcel>) => Array.flatMap(all, (parcel) => parcel.papers);
 
 /** `numerator / denominator`, or 0 when there is nothing to divide among. */
 const ratio = (numerator: number, denominator: number) =>
@@ -601,11 +601,11 @@ const surplusGroups = (
 ): ReadonlyArray<Group> => {
   const parcels = state.parcels[candidate] ?? [];
   const continuingPapers = (papers: ReadonlyArray<Paper>) =>
-    Arr.reduce(route(state, papers).to, 0, (sum, [, group]) => sum + group.length);
+    Array.reduce(route(state, papers).to, 0, (sum, [, group]) => sum + group.length);
   const methods: Record<SurplusMethod, () => ReadonlyArray<Group>> = {
     LastBundle: () =>
-      Arr.fromOption(
-        Option.map(Arr.last(parcels), (last) => ({
+      Array.fromOption(
+        Option.map(Array.last(parcels), (last) => ({
           papers: last.papers,
           value: Rational.min(ratio(surplus, continuingPapers(last.papers)), last.value),
         })),
@@ -616,7 +616,7 @@ const surplusGroups = (
     },
     WeightedInclusive: () => {
       const scale = ratio(surplus, totalOf(state.totals, candidate));
-      return Arr.map(parcels, (parcel) => ({
+      return Array.map(parcels, (parcel) => ({
         papers: parcel.papers,
         value: Rational.multiply(parcel.value, scale),
       }));
@@ -627,18 +627,18 @@ const surplusGroups = (
 
 const distributeSurplus = (state: State): Effect.Effect<State, TieBreak.TieUnresolved> =>
   Effect.gen(function* () {
-    const pending = Arr.filter(state.surpluses, (id) => statusOf(state, id) === "elected");
-    if (!Arr.isReadonlyArrayNonEmpty(pending)) {
+    const pending = Array.filter(state.surpluses, (id) => statusOf(state, id) === "elected");
+    if (!Array.isReadonlyArrayNonEmpty(pending)) {
       return { ...state, surpluses: [] };
     }
     const candidate =
       state.rules.surplusOrder === "ElectionOrder"
-        ? Arr.headNonEmpty(pending)
-        : yield* extreme(state, pending, (id) => totalOf(state.totals, id), Arr.max, {
+        ? Array.headNonEmpty(pending)
+        : yield* extreme(state, pending, (id) => totalOf(state.totals, id), Array.max, {
             _tag: "SurplusOrder",
             count: state.counts.length + 1,
           });
-    const rest = { ...state, surpluses: Arr.filter(pending, (id) => id !== candidate) };
+    const rest = { ...state, surpluses: Array.filter(pending, (id) => id !== candidate) };
     const surplus = totalOf(state.totals, candidate) - state.quota;
     const groups = surplusGroups(state, candidate, surplus);
     return yield* transfer(
@@ -653,42 +653,42 @@ const distributeSurplus = (state: State): Effect.Effect<State, TieBreak.TieUnres
 const exclude = (state: State): Effect.Effect<State, TieBreak.TieUnresolved> =>
   Effect.gen(function* () {
     const candidates = continuing(state);
-    if (!Arr.isReadonlyArrayNonEmpty(candidates)) {
+    if (!Array.isReadonlyArrayNonEmpty(candidates)) {
       return state;
     }
     const candidate = yield* extreme(
       state,
       candidates,
       (id) => totalOf(state.totals, id),
-      Arr.min,
+      Array.min,
       { _tag: "Exclusion", count: state.counts.length + 1 },
     );
     const excluded: State = {
       ...state,
       status: { ...state.status, [candidate]: "excluded" },
-      excluded: Arr.append(state.excluded, candidate),
+      excluded: Array.append(state.excluded, candidate),
     };
     const parcels = state.parcels[candidate] ?? [];
-    const values = Arr.sort(
-      Arr.dedupeWith(
-        Arr.map(parcels, (parcel) => parcel.value),
+    const values = Array.sort(
+      Array.dedupeWith(
+        Array.map(parcels, (parcel) => parcel.value),
         Rational.equals,
       ),
       Order.flip(Rational.Order),
     );
     const byValue: ReadonlyArray<ReadonlyArray<Group>> =
       state.rules.exclusion === "AllAtOnce"
-        ? [Arr.map(parcels, (parcel) => ({ papers: parcel.papers, value: parcel.value }))]
-        : Arr.map(values, (value) => [
+        ? [Array.map(parcels, (parcel) => ({ papers: parcel.papers, value: parcel.value }))]
+        : Array.map(values, (value) => [
             {
               value,
-              papers: Arr.flatMap(
-                Arr.filter(parcels, (parcel) => Rational.equals(parcel.value, value)),
+              papers: Array.flatMap(
+                Array.filter(parcels, (parcel) => Rational.equals(parcel.value, value)),
                 (parcel: Parcel) => parcel.papers,
               ),
             },
           ]);
-    const counts: ReadonlyArray<ReadonlyArray<Group>> = Arr.isReadonlyArrayEmpty(byValue)
+    const counts: ReadonlyArray<ReadonlyArray<Group>> = Array.isReadonlyArrayEmpty(byValue)
       ? [[]]
       : byValue;
     return yield* Effect.reduce(
@@ -702,9 +702,9 @@ const exclude = (state: State): Effect.Effect<State, TieBreak.TieUnresolved> =>
               { _tag: "Exclusion", candidate, transferValue: commonValue(groups) },
               Option.some(candidate),
               groups,
-              Arr.reduce(
-                Arr.filter(parcels, (parcel) =>
-                  Arr.some(groups, (group) => Rational.equals(group.value, parcel.value)),
+              Array.reduce(
+                Array.filter(parcels, (parcel) =>
+                  Array.some(groups, (group) => Rational.equals(group.value, parcel.value)),
                 ),
                 0,
                 (sum, parcel) => sum + parcel.votes,
@@ -716,14 +716,14 @@ const exclude = (state: State): Effect.Effect<State, TieBreak.TieUnresolved> =>
 /** Appends `ids` to the candidates elected at the latest count. */
 const markElected = (state: State, ids: ReadonlyArray<Choice.AlternativeId>): State => ({
   ...state,
-  status: Arr.reduce(ids, state.status, (status, id) => ({ ...status, [id]: "elected" })),
-  elected: Arr.appendAll(state.elected, ids),
-  counts: Arr.match(state.counts, {
+  status: Array.reduce(ids, state.status, (status, id) => ({ ...status, [id]: "elected" })),
+  elected: Array.appendAll(state.elected, ids),
+  counts: Array.match(state.counts, {
     onEmpty: () => state.counts,
     onNonEmpty: (counts) =>
-      Arr.append(Arr.initNonEmpty(counts), {
-        ...Arr.lastNonEmpty(counts),
-        elected: Arr.appendAll(Arr.lastNonEmpty(counts).elected, ids),
+      Array.append(Array.initNonEmpty(counts), {
+        ...Array.lastNonEmpty(counts),
+        elected: Array.appendAll(Array.lastNonEmpty(counts).elected, ids),
       }),
   }),
 });
@@ -733,7 +733,7 @@ const byTotalDescending = (state: State): Order.Order<Choice.AlternativeId> =>
 
 /** Elects every continuing candidate, highest total first, at the latest count. */
 const electRemaining = (state: State): State =>
-  markElected(state, Arr.sort(continuing(state), byTotalDescending(state)));
+  markElected(state, Array.sort(continuing(state), byTotalDescending(state)));
 
 const step = (state: State): Effect.Effect<State, TieBreak.TieUnresolved> =>
   Effect.suspend(() => {
@@ -744,7 +744,7 @@ const step = (state: State): Effect.Effect<State, TieBreak.TieUnresolved> =>
     if (continuing(state).length <= vacancies) {
       return Effect.succeed(electRemaining(state));
     }
-    const next = Arr.some(state.surpluses, (id) => statusOf(state, id) === "elected")
+    const next = Array.some(state.surpluses, (id) => statusOf(state, id) === "elected")
       ? distributeSurplus(state)
       : exclude(state);
     return Effect.flatMap(next, step);
@@ -788,19 +788,19 @@ const prepare = <B>(
   formality: Formality<B>,
 ): Effect.Effect<Prepared<B>, InvalidElection> => {
   const { seats } = election;
-  const ids = Arr.map(election.candidates, (candidate) => candidate.id);
+  const ids = Array.map(election.candidates, (candidate) => candidate.id);
   const known = HashSet.fromIterable(ids);
   if (!isPositiveInteger(seats)) {
     return invalid({ _tag: "InvalidSeats", seats });
   }
-  const repeated = Arr.findFirst(ids, (id, index) => ids.indexOf(id) !== index);
+  const repeated = Array.findFirst(ids, (id, index) => ids.indexOf(id) !== index);
   if (Option.isSome(repeated)) {
     return invalid({ _tag: "DuplicateCandidate", id: repeated.value });
   }
   if (ids.length < seats) {
     return invalid({ _tag: "TooFewCandidates", candidates: ids.length, seats });
   }
-  const formal = Arr.getSomes(Arr.map(ballots, (ballot) => formality(ballot, known)));
+  const formal = Array.getSomes(Array.map(ballots, (ballot) => formality(ballot, known)));
   return Effect.succeed({ ids, formal, informal: ballots.length - formal.length });
 };
 
@@ -814,11 +814,11 @@ const initialState = (
   seats: election.seats,
   quota,
   order: prepared.ids,
-  status: R.fromEntries(
-    Arr.map(prepared.ids, (id): [Choice.AlternativeId, Status] => [id, "continuing"]),
+  status: Record.fromEntries(
+    Array.map(prepared.ids, (id): [Choice.AlternativeId, Status] => [id, "continuing"]),
   ),
   parcels: {},
-  totals: R.fromEntries(Arr.map(prepared.ids, (id) => [id, 0] as const)),
+  totals: Record.fromEntries(Array.map(prepared.ids, (id) => [id, 0] as const)),
   setAside: 0,
   elected: [],
   excluded: [],
@@ -834,7 +834,7 @@ const firstPreferences = (
     state,
     { _tag: "FirstPreferences" },
     Option.none(),
-    [{ papers: Arr.map(formal, (ballot): Paper => ({ ballot, at: -1 })), value: one }],
+    [{ papers: Array.map(formal, (ballot): Paper => ({ ballot, at: -1 })), value: one }],
     formal.length,
   );
 
@@ -890,6 +890,7 @@ export const stv = (
       initialState(election, resolved, prepared, quota),
       prepared.formal,
     );
+
     return declare(prepared, yield* step(first));
   }).pipe(Effect.withSpan("Vote.stv"));
 
@@ -911,14 +912,14 @@ const scored =
     Effect.gen(function* () {
       const prepared = yield* prepare(election, ballots, formality);
       const sums = MutableHashMap.fromIterable(
-        Arr.map(prepared.ids, (id): readonly [Choice.AlternativeId, number] => [id, 0]),
+        Array.map(prepared.ids, (id): readonly [Choice.AlternativeId, number] => [id, 0]),
       );
-      Arr.forEach(prepared.formal, (ballot) => {
-        Arr.forEach(points(ballot, prepared.ids.length), ([id, value]) => {
+      Array.forEach(prepared.formal, (ballot) => {
+        Array.forEach(points(ballot, prepared.ids.length), ([id, value]) => {
           MutableHashMap.modify(sums, id, (total) => total + value);
         });
       });
-      const totals = R.fromEntries(sums);
+      const totals = Record.fromEntries(sums);
       const counted: State = {
         ...initialState(election, defaults, prepared, 0),
         totals,
@@ -935,14 +936,15 @@ const scored =
       };
       const elect = (state: State): Effect.Effect<State, TieBreak.TieUnresolved> => {
         const candidates = continuing(state);
-        return state.elected.length >= state.seats || !Arr.isReadonlyArrayNonEmpty(candidates)
+        return state.elected.length >= state.seats || !Array.isReadonlyArrayNonEmpty(candidates)
           ? Effect.succeed(state)
-          : extreme(state, candidates, (id) => totalOf(state.totals, id), Arr.max, {
+          : extreme(state, candidates, (id) => totalOf(state.totals, id), Array.max, {
               _tag: "Seat",
               method: name,
             }).pipe(Effect.flatMap((id) => elect(markElected(state, [id]))));
       };
       const final = yield* elect(counted);
+
       return declare(prepared, { ...final, excluded: continuing(final) });
     }).pipe(Effect.withSpan(`Vote.${name}`));
 
@@ -954,7 +956,7 @@ const scored =
  * @since 0.1.0
  */
 export const plurality: Method = scored("plurality", ranked(1), (ballot) =>
-  Arr.fromOption(Option.map(Arr.head(ballot), (first) => [first, 1] as const)),
+  Array.fromOption(Option.map(Array.head(ballot), (first) => [first, 1] as const)),
 );
 
 /**
@@ -975,7 +977,7 @@ export const firstPastThePost: Method = (election, ballots) =>
  * @since 0.1.0
  */
 export const approval: Method<ApprovalBallot> = scored("approval", approved, (ballot) =>
-  Arr.map(Arr.fromIterable(ballot), (id) => [id, 1] as const),
+  Array.map(Array.fromIterable(ballot), (id) => [id, 1] as const),
 );
 
 /**
@@ -986,7 +988,7 @@ export const approval: Method<ApprovalBallot> = scored("approval", approved, (ba
  * @since 0.1.0
  */
 export const borda: Method = scored("borda", ranked(1), (ballot, candidates) =>
-  Arr.map(ballot, (id, index) => [id, candidates - 1 - index] as const),
+  Array.map(ballot, (id, index) => [id, candidates - 1 - index] as const),
 );
 
 /**

@@ -20,12 +20,12 @@
  *
  * @since 0.1.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Choice from "./Choice.ts";
 
@@ -49,7 +49,7 @@ export interface Pick<out Kind extends string = string> {
 }
 
 /** The rounds from 1 to `rounds`, rounded down, and at least one. */
-const roundsTo = (rounds: number) => Arr.range(1, Math.max(1, Math.floor(rounds)));
+const roundsTo = (rounds: number) => Array.range(1, Math.max(1, Math.floor(rounds)));
 
 /**
  * The same `order` of teams in every one of `rounds` rounds. `rounds` is
@@ -61,8 +61,8 @@ export const linear = (
   order: ReadonlyArray<Choice.ActorId>,
   rounds: number,
 ): ReadonlyArray<Pick<"Regular">> =>
-  Arr.flatMap(roundsTo(rounds), (round) =>
-    Arr.map(order, (team): Pick<"Regular"> => ({
+  Array.flatMap(roundsTo(rounds), (round) =>
+    Array.map(order, (team): Pick<"Regular"> => ({
       round,
       originalTeam: team,
       team,
@@ -80,8 +80,8 @@ export const snake = (
   order: ReadonlyArray<Choice.ActorId>,
   rounds: number,
 ): ReadonlyArray<Pick<"Regular">> =>
-  Arr.flatMap(roundsTo(rounds), (round) =>
-    Arr.map(round % 2 === 1 ? order : Arr.reverse(order), (team): Pick<"Regular"> => ({
+  Array.flatMap(roundsTo(rounds), (round) =>
+    Array.map(round % 2 === 1 ? order : Array.reverse(order), (team): Pick<"Regular"> => ({
       round,
       originalTeam: team,
       team,
@@ -100,9 +100,9 @@ export const insert = <Kind extends string, Inserted extends string>(
   index: number,
   inserted: ReadonlyArray<Pick<Inserted>>,
 ): ReadonlyArray<Pick<Kind | Inserted>> => [
-  ...Arr.take(picks, index),
+  ...Array.take(picks, index),
   ...inserted,
-  ...Arr.drop(picks, index),
+  ...Array.drop(picks, index),
 ];
 
 /** An `ActorId` in an error. */
@@ -183,10 +183,14 @@ export const trade = <Kind extends string>(
   which: (pick: Pick<Kind>) => boolean,
   team: Choice.ActorId,
 ): Effect.Effect<ReadonlyArray<Pick<Kind>>, InvalidDraft> =>
-  Option.match(Arr.findFirstIndex(picks, which), {
+  Option.match(Array.findFirstIndex(picks, which), {
     onNone: () => Effect.fail(new InvalidDraft({ reason: { _tag: "NoSuchPick", team } })),
-    onSome: (i) =>
-      Effect.succeed(Arr.map(picks, (pick, j): Pick<Kind> => (j === i ? { ...pick, team } : pick))),
+    onSome: (index) =>
+      Effect.succeed(
+        Array.map(picks, (pick, innerIndex): Pick<Kind> =>
+          innerIndex === index ? { ...pick, team } : pick,
+        ),
+      ),
   });
 
 // --- Claims and matching -----------------------------------------------------
@@ -288,7 +292,7 @@ export interface Matching {
 }
 
 const unchanged = (picks: ReadonlyArray<NumberedPick>): ReadonlyArray<Pick> =>
-  Arr.map(picks, (entry) => entry.pick);
+  Array.map(picks, (entry) => entry.pick);
 
 /**
  * Matching costs nothing.
@@ -309,10 +313,10 @@ export const matchFree: Matching = {
  */
 export const matchByForfeit: Matching = {
   cost: () => 1,
-  budget: (picks, team) => Arr.filter(picks, (entry) => entry.pick.team === team).length,
+  budget: (picks, team) => Array.filter(picks, (entry) => entry.pick.team === team).length,
   pay: (picks, team) =>
     Option.match(
-      Arr.findFirst(picks, (entry) => entry.pick.team === team),
+      Array.findFirst(picks, (entry) => entry.pick.team === team),
       {
         onNone: () => ({
           picks: unchanged(picks),
@@ -321,7 +325,7 @@ export const matchByForfeit: Matching = {
           deficit: 1,
         }),
         onSome: (next) => ({
-          picks: unchanged(Arr.filter(picks, (entry) => entry !== next)),
+          picks: unchanged(Array.filter(picks, (entry) => entry !== next)),
           surrendered: [next.number],
           slid: Option.none(),
           deficit: 0,
@@ -351,7 +355,7 @@ export const matchWithPoints = (options: {
   return {
     cost: (number) => Math.round(points(number) * (1 - discount)),
     budget: (picks, team) =>
-      Arr.reduce(picks, 0, (sum, entry) =>
+      Array.reduce(picks, 0, (sum, entry) =>
         entry.pick.team === team ? sum + points(entry.number) : sum,
       ),
     pay: (picks, team, cost) => {
@@ -361,46 +365,51 @@ export const matchWithPoints = (options: {
         readonly slide: Option.Option<{ readonly entry: NumberedPick; readonly left: number }>;
       }
       const start: Paying = { owed: cost, surrendered: [], slide: Option.none() };
-      const paid = Arr.reduce(
-        Arr.filter(picks, (entry) => entry.pick.team === team),
+      const paid = Array.reduce(
+        Array.filter(picks, (entry) => entry.pick.team === team),
         start,
         (acc, entry): Paying => {
           const value = points(entry.number);
           return acc.owed <= 0
             ? acc
             : value <= acc.owed
-              ? { ...acc, owed: acc.owed - value, surrendered: Arr.append(acc.surrendered, entry) }
+              ? {
+                  ...acc,
+                  owed: acc.owed - value,
+                  surrendered: Array.append(acc.surrendered, entry),
+                }
               : { ...acc, owed: 0, slide: Option.some({ entry, left: value - acc.owed }) };
         },
       );
-      const base = Option.match(Arr.head(picks), {
+      const base = Option.match(Array.head(picks), {
         onNone: () => 0,
         onSome: (first) => first.number,
       });
-      const kept = Arr.filter(
+      const kept = Array.filter(
         picks,
         (entry) =>
-          !Arr.contains(paid.surrendered, entry) &&
-          !Option.exists(paid.slide, (s) => s.entry === entry),
+          !Array.contains(paid.surrendered, entry) &&
+          !Option.exists(paid.slide, (state) => state.entry === entry),
       );
       return Option.match(paid.slide, {
         onNone: () => ({
           picks: unchanged(kept),
-          surrendered: Arr.map(paid.surrendered, (s) => s.number),
+          surrendered: Array.map(paid.surrendered, (numberedPick) => numberedPick.number),
           slid: Option.none(),
           deficit: paid.owed,
         }),
         onSome: ({ entry, left }) => {
           const index = Option.getOrElse(
-            Arr.findFirstIndex(
+            Array.findFirstIndex(
               kept,
-              (_entry, i) => base + i >= entry.number && points(base + i) <= left,
+              (_entry, position) =>
+                base + position >= entry.number && points(base + position) <= left,
             ),
             () => kept.length,
           );
           return {
             picks: insert(unchanged(kept), index, [entry.pick]),
-            surrendered: Arr.map(paid.surrendered, (s) => s.number),
+            surrendered: Array.map(paid.surrendered, (numberedPick) => numberedPick.number),
             slid: Option.some({ from: entry.number, to: base + index }),
             deficit: 0,
           };
@@ -624,7 +633,7 @@ const onTheClock = (state: State): number => state.selections.length + 1;
 
 /** The picks after the one on the clock, numbered. */
 const laterPicks = (state: State): ReadonlyArray<NumberedPick> =>
-  Arr.map(Arr.drop(state.picks, 1), (pick, index) => ({
+  Array.map(Array.drop(state.picks, 1), (pick, index) => ({
     pick,
     number: onTheClock(state) + 1 + index,
   }));
@@ -636,14 +645,14 @@ const laterPicks = (state: State): ReadonlyArray<NumberedPick> =>
  */
 export const start = (draft: Draft): Effect.Effect<State, InvalidDraft> => {
   const claims = draft.claims ?? [];
-  const claimed = Arr.map(claims, (claim) => claim.player);
-  const unknown = Arr.findFirst(claimed, (player) => !Arr.contains(draft.players, player));
+  const claimed = Array.map(claims, (claim) => claim.player);
+  const unknown = Array.findFirst(claimed, (player) => !Array.contains(draft.players, player));
   if (Option.isSome(unknown)) {
     return Effect.fail(
       new InvalidDraft({ reason: { _tag: "UnknownPlayer", player: unknown.value } }),
     );
   }
-  const repeated = Arr.findFirst(claimed, (player, index) => claimed.indexOf(player) !== index);
+  const repeated = Array.findFirst(claimed, (player, index) => claimed.indexOf(player) !== index);
   if (Option.isSome(repeated)) {
     return Effect.fail(
       new InvalidDraft({ reason: { _tag: "DuplicateClaim", player: repeated.value } }),
@@ -652,7 +661,7 @@ export const start = (draft: Draft): Effect.Effect<State, InvalidDraft> => {
   return Effect.succeed({
     draft,
     picks: draft.picks,
-    available: Arr.dedupe(draft.players),
+    available: Array.dedupe(draft.players),
     selections: [],
     payments: [],
     bid: Option.none(),
@@ -667,8 +676,8 @@ const select = (
   matchedBidBy: Option.Option<Choice.ActorId>,
 ): State => ({
   ...state,
-  available: Arr.filter(state.available, (p) => p !== player),
-  selections: Arr.append(state.selections, {
+  available: Array.filter(state.available, (part) => part !== player),
+  selections: Array.append(state.selections, {
     number: onTheClock(state),
     round: pick.round,
     team,
@@ -688,7 +697,7 @@ const matchBid = (state: State, pick: Pick, bid: PendingBid): State => {
     ...selected,
     bid: Option.none(),
     picks: [pick, ...settlement.picks],
-    payments: Arr.append(state.payments, {
+    payments: Array.append(state.payments, {
       team: bid.claim.team,
       player: bid.player,
       cost: bid.cost,
@@ -710,7 +719,7 @@ const respondToBid = (
     Decline: () =>
       Effect.succeed({
         ...select(state, pick, bid.player, pick.team, Option.none()),
-        picks: Arr.drop(state.picks, 1),
+        picks: Array.drop(state.picks, 1),
         bid: Option.none(),
       }),
     Select: () => invalid(bid.claim.team, { _tag: "BidPending", player: bid.player }),
@@ -724,24 +733,24 @@ const respondOnTheClock = (
 ): Effect.Effect<State, InvalidResponse> =>
   Response.$match(response, {
     Select: ({ player }) => {
-      if (!Arr.contains(state.available, player)) {
+      if (!Array.contains(state.available, player)) {
         return invalid(pick.team, { _tag: "PlayerUnavailable", player });
       }
-      const claim = Arr.findFirst(
+      const claim = Array.findFirst(
         state.draft.claims ?? [],
-        (c) => c.player === player && c.team !== pick.team,
+        (current) => current.player === player && current.team !== pick.team,
       );
       return Effect.succeed(
         Option.match(claim, {
           onNone: (): State => ({
             ...select(state, pick, player, pick.team, Option.none()),
-            picks: Arr.drop(state.picks, 1),
+            picks: Array.drop(state.picks, 1),
           }),
-          onSome: (c): State => ({
+          onSome: (current): State => ({
             ...state,
             bid: Option.some({
               player,
-              claim: c,
+              claim: current,
               cost: matchingOf(state.draft).cost(onTheClock(state)),
             }),
           }),
@@ -751,7 +760,7 @@ const respondOnTheClock = (
     Pass: () =>
       Effect.succeed({
         ...state,
-        picks: Arr.filter(state.picks, (p) => p.team !== pick.team),
+        picks: Array.filter(state.picks, (part) => part.team !== pick.team),
       }),
     Match: () => invalid(pick.team, { _tag: "NoBid" }),
     Decline: () => invalid(pick.team, { _tag: "NoBid" }),
@@ -767,7 +776,7 @@ export const protocol: Choice.Protocol<State, Prompt, Response, Result, InvalidR
   next: (state) =>
     Option.match(state.bid, {
       onSome: (bid): Option.Option<Choice.Turn<Prompt>> =>
-        Option.map(Arr.head(state.picks), (pick) => ({
+        Option.map(Array.head(state.picks), (pick) => ({
           actor: bid.claim.team,
           prompt: Prompt.Match({
             player: bid.player,
@@ -778,9 +787,9 @@ export const protocol: Choice.Protocol<State, Prompt, Response, Result, InvalidR
           }),
         })),
       onNone: () =>
-        Arr.isReadonlyArrayEmpty(state.available)
+        Array.isReadonlyArrayEmpty(state.available)
           ? Option.none()
-          : Option.map(Arr.head(state.picks), (pick) => ({
+          : Option.map(Array.head(state.picks), (pick) => ({
               actor: pick.team,
               prompt: Prompt.Select({
                 number: onTheClock(state),
@@ -790,7 +799,7 @@ export const protocol: Choice.Protocol<State, Prompt, Response, Result, InvalidR
             })),
     }),
   respond: (state, response) =>
-    Option.match(Arr.head(state.picks), {
+    Option.match(Array.head(state.picks), {
       onNone: () => Effect.succeed(state),
       onSome: (pick) =>
         Option.match(state.bid, {
@@ -802,8 +811,8 @@ export const protocol: Choice.Protocol<State, Prompt, Response, Result, InvalidR
     selections: state.selections,
     undrafted: state.available,
     payments: state.payments,
-    deficits: R.filter(
-      Arr.reduce(state.payments, R.empty<Choice.ActorId, number>(), (all, payment) => ({
+    deficits: Record.filter(
+      Array.reduce(state.payments, Record.empty<Choice.ActorId, number>(), (all, payment) => ({
         ...all,
         [payment.team]: (all[payment.team] ?? 0) + payment.deficit,
       })),
@@ -846,7 +855,7 @@ export const byRanking =
         Match: (prompt) => (match(turn.actor, prompt) ? Response.Match() : Response.Decline()),
         Select: ({ available }) =>
           Option.match(
-            Arr.findFirst(ranking(turn.actor), (player) => Arr.contains(available, player)),
+            Array.findFirst(ranking(turn.actor), (player) => Array.contains(available, player)),
             {
               onNone: () => Response.Pass(),
               onSome: (player) => Response.Select({ player }),

@@ -2,7 +2,7 @@
 // inputs. Worked examples are in each module's own test file.
 import { it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
@@ -16,19 +16,20 @@ import { Auction, Choice, TieBreak, Vote } from "../src/index.ts";
 const integer = (minimum: number, maximum: number) =>
   Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));
 
-const sum = (values: ReadonlyArray<number>) => Arr.reduce(values, 0, (x, y) => x + y);
+const sum = (values: ReadonlyArray<number>) =>
+  Array.reduce(values, 0, (total, value) => total + value);
 
 const settledBy = (rule: TieBreak.Rule) => Effect.provideService(TieBreak.TieBreak, rule);
 
 // --- Elections ---------------------------------------------------------------
 
-const ids = Arr.map(["a", "b", "c", "d", "e"], (id) => Choice.AlternativeId(id));
-const candidates = Arr.map(ids, (id) => ({ id, name: id }));
+const ids = Array.map(["a", "b", "c", "d", "e"], (id) => Choice.AlternativeId(id));
+const candidates = Array.map(ids, (id) => ({ id, name: id }));
 const favourite = Choice.AlternativeId("a");
 
-const candidate = Arbitrary.map(integer(0, ids.length - 1), (i) => ids[i] ?? favourite);
+const candidate = Arbitrary.map(integer(0, ids.length - 1), (index) => ids[index] ?? favourite);
 /** A ranking of some of the candidates, possibly none. */
-const ballot = Arbitrary.map(Arbitrary.array(candidate, { maxLength: 8 }), Arr.dedupe);
+const ballot = Arbitrary.map(Arbitrary.array(candidate, { maxLength: 8 }), Array.dedupe);
 const ballots = Arbitrary.array(ballot, { maxLength: 40 });
 /** Ballots, each with a key to reorder them by. */
 const keyed = Arbitrary.array(Arbitrary.all([integer(0, 1000), ballot]), { maxLength: 40 });
@@ -36,9 +37,9 @@ const keyed = Arbitrary.array(Arbitrary.all([integer(0, 1000), ballot]), { maxLe
 const permutation = Arbitrary.map(
   Arbitrary.array(integer(0, 1000), { minLength: ids.length, maxLength: ids.length }),
   (keys) =>
-    Arr.map(
-      Arr.sort(
-        Arr.zip(keys, ids),
+    Array.map(
+      Array.sort(
+        Array.zip(keys, ids),
         Order.mapInput(Order.Number, ([key]: readonly [number, Choice.AlternativeId]) => key),
       ),
       ([, id]) => id,
@@ -56,7 +57,7 @@ const surplusMethods: ReadonlyArray<Vote.SurplusMethod> = [
 const methods: ReadonlyArray<Vote.Method> = [
   Vote.plurality,
   Vote.borda,
-  ...Arr.map(
+  ...Array.map(
     surplusMethods,
     (surplus): Vote.Method =>
       (election, votes) =>
@@ -80,27 +81,28 @@ const countAll = (seatsToFill: number, votes: ReadonlyArray<Vote.Ballot>) =>
  * the order of election.
  */
 const winners = (renamed: (id: Choice.AlternativeId) => Choice.AlternativeId) =>
-  Arr.map(
+  Array.map(
     Result.match({
       onFailure: (error: Vote.InvalidElection | TieBreak.TieUnresolved) => [error._tag],
-      onSuccess: (result: Vote.Result) => Arr.sort(Arr.map(result.elected, renamed), Order.String),
+      onSuccess: (result: Vote.Result) =>
+        Array.sort(Array.map(result.elected, renamed), Order.String),
     }),
   );
 
 describe("elections", () => {
   it.effect.prop("anonymity: the order of the ballots does not matter", { keyed, seats }, (_) =>
     Effect.gen(function* () {
-      const reordered = Arr.sort(
+      const reordered = Array.sort(
         _.keyed,
         Order.mapInput(Order.Number, ([key]: readonly [number, Vote.Ballot]) => key),
       );
       const before = yield* countAll(
         _.seats,
-        Arr.map(_.keyed, ([, votes]) => votes),
+        Array.map(_.keyed, ([, votes]) => votes),
       );
       const after = yield* countAll(
         _.seats,
-        Arr.map(reordered, ([, votes]) => votes),
+        Array.map(reordered, ([, votes]) => votes),
       );
       expect(after).toEqual(before);
     }).pipe(settledBy(TieBreak.first)),
@@ -120,7 +122,7 @@ describe("elections", () => {
         const after = winners((id) => id)(
           yield* countAll(
             _.seats,
-            Arr.map(_.ballots, (votes) => Arr.map(votes, rename)),
+            Array.map(_.ballots, (votes) => Array.map(votes, rename)),
           ),
         );
         expect(after).toEqual(before);
@@ -141,17 +143,17 @@ describe("elections", () => {
           { concurrency: 1 },
         );
         const runoff = yield* Vote.instantRunoff()({ seats: 1, candidates }, _.ballots);
-        Arr.forEach([...elections, runoff], (result) => {
+        Array.forEach([...elections, runoff], (result) => {
           expect(
-            Arr.map(
+            Array.map(
               result.counts,
-              (count) => sum(Arr.map(ids, (id) => count.totals[id] ?? 0)) + count.setAside,
+              (count) => sum(Array.map(ids, (id) => count.totals[id] ?? 0)) + count.setAside,
             ),
-          ).toEqual(Arr.map(result.counts, () => result.formal));
+          ).toEqual(Array.map(result.counts, () => result.formal));
         });
-        Arr.forEach(elections, (result) => {
+        Array.forEach(elections, (result) => {
           expect(result.elected).toHaveLength(_.seats);
-          expect(Arr.intersection(result.elected, result.excluded)).toEqual([]);
+          expect(Array.intersection(result.elected, result.excluded)).toEqual([]);
           expect(result.counts.at(-1)?.elected.length).toBeGreaterThan(0);
         });
       }).pipe(settledBy(TieBreak.first)),
@@ -159,13 +161,13 @@ describe("elections", () => {
 
   it.effect.prop("majority: more than half the first preferences wins", { ballots }, (_) =>
     Effect.gen(function* () {
-      const votes = [..._.ballots, ...Arr.replicate([favourite], _.ballots.length + 1)];
+      const votes = [..._.ballots, ...Array.replicate([favourite], _.ballots.length + 1)];
       const results = yield* Effect.forEach(
         [Vote.firstPastThePost, Vote.instantRunoff()],
         (method) => method({ seats: 1, candidates }, votes),
         { concurrency: 1 },
       );
-      expect(Arr.map(results, (result) => result.elected)).toEqual([[favourite], [favourite]]);
+      expect(Array.map(results, (result) => result.elected)).toEqual([[favourite], [favourite]]);
     }).pipe(settledBy(TieBreak.refuse)),
   );
 
@@ -184,8 +186,8 @@ describe("elections", () => {
             const before = yield* method(election, _.ballots);
             const after = yield* method(
               election,
-              Arr.map(_.ballots, (votes, index) =>
-                index === _.raised ? Arr.dedupe([...before.elected, ...votes]) : votes,
+              Array.map(_.ballots, (votes, index) =>
+                index === _.raised ? Array.dedupe([...before.elected, ...votes]) : votes,
               ),
             );
             expect(after.elected).toEqual(before.elected);
@@ -206,11 +208,11 @@ describe("elections", () => {
         const unknown = Choice.AlternativeId("nobody");
         const before = yield* Vote.approval(
           election,
-          Arr.map(_.ballots, (votes) => HashSet.fromIterable(votes)),
+          Array.map(_.ballots, (votes) => HashSet.fromIterable(votes)),
         );
         const after = yield* Vote.approval(
           election,
-          Arr.map(_.ballots, (votes) => HashSet.fromIterable([unknown, ...Arr.reverse(votes)])),
+          Array.map(_.ballots, (votes) => HashSet.fromIterable([unknown, ...Array.reverse(votes)])),
         );
         expect(after).toEqual(before);
       }).pipe(settledBy(TieBreak.first)),
@@ -221,7 +223,7 @@ describe("elections", () => {
     {
       ballots,
       seats,
-      quota: Arbitrary.map(integer(0, quotas.length - 1), (i) => quotas[i] ?? 0),
+      quota: Arbitrary.map(integer(0, quotas.length - 1), (index) => quotas[index] ?? 0),
       small: integer(-2, 6),
       fraction: integer(1, 4),
     },
@@ -242,7 +244,7 @@ describe("elections", () => {
 
 // --- Auctions ----------------------------------------------------------------
 
-const bidders = Arr.map(["x", "y", "z"], (id) => Choice.ActorId(id));
+const bidders = Array.map(["x", "y", "z"], (id) => Choice.ActorId(id));
 
 const bids = Arbitrary.array(
   Arbitrary.map(
@@ -275,14 +277,14 @@ describe("sealed-bid auctions", () => {
               { ...rule, supply: _.supply, pricing: Auction.uniform },
               _.bids,
             );
-            const allocated = Arr.map(result.allocations, (a) => a.allocated);
+            const allocated = Array.map(result.allocations, (allocation) => allocation.allocated);
             expect(sum(allocated)).toBe(result.allocated);
             expect(result.allocated).toBe(Math.min(_.supply, result.demand));
-            expect(Option.isSome(result.marginalPrice)).toBe(Arr.isReadonlyArrayNonEmpty(_.bids));
+            expect(Option.isSome(result.marginalPrice)).toBe(Array.isReadonlyArrayNonEmpty(_.bids));
             const clearing = Option.getOrElse(result.marginalPrice, () => 0);
             const isBetter = (price: number) =>
               rule.better === "Highest" ? price > clearing : price < clearing;
-            Arr.forEach(result.allocations, ({ bid, allocated: got, price }) => {
+            Array.forEach(result.allocations, ({ bid, allocated: got, price }) => {
               expect(got).toBeLessThanOrEqual(bid.quantity);
               // A bid better than the clearing price is filled; a worse one gets nothing.
               const atMargin = bid.price === clearing;
@@ -303,7 +305,7 @@ describe("clock auctions", () => {
     {
       start: integer(-5, 20),
       floor: integer(-5, 20),
-      step: Arbitrary.map(integer(0, steps.length - 1), (i) => steps[i] ?? 0),
+      step: Arbitrary.map(integer(0, steps.length - 1), (index) => steps[index] ?? 0),
       supply: integer(0, 3),
       values: Arbitrary.array(integer(-5, 25), { minLength: 3, maxLength: 3 }),
     },
@@ -316,8 +318,9 @@ describe("clock auctions", () => {
           turn,
         ) =>
           Effect.flatMap(
-            Ref.updateAndGet(turns, (n) => n + 1),
-            (n) => (n > 200 ? Effect.fail("TooManyTurns" as const) : Auction.truthful(value)(turn)),
+            Ref.updateAndGet(turns, (count) => count + 1),
+            (count) =>
+              count > 200 ? Effect.fail("TooManyTurns" as const) : Auction.truthful(value)(turn),
           );
         const clock = { bidders, start: _.start, step: _.step, floor: _.floor, supply: _.supply };
         const isSteady = Number.isFinite(_.step) && _.step > 0;
