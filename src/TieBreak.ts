@@ -13,7 +13,7 @@
  *
  * @since 0.1.0
  */
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as WebCrypto from "effect/crypto/WebCrypto";
@@ -131,7 +131,7 @@ export class TieUnresolved extends Schema.TaggedError<
 export interface Rule {
   /** Picks one of the tied values; `context` says what the tie is about. */
   readonly choose: <A>(
-    tied: Arr.NonEmptyReadonlyArray<A>,
+    tied: Array.NonEmptyReadonlyArray<A>,
     context: TieContext,
   ) => Effect.Effect<A, TieUnresolved>;
   /**
@@ -142,7 +142,7 @@ export interface Rule {
    * `choose` must replace or drop its `order` too.
    */
   readonly order?: <A>(
-    tied: Arr.NonEmptyReadonlyArray<A>,
+    tied: Array.NonEmptyReadonlyArray<A>,
     context: TieContext,
   ) => Effect.Effect<ReadonlyArray<A>, TieUnresolved>;
 }
@@ -236,7 +236,7 @@ export const TieBreak: Context.Reference<Rule> = Context.Reference<Rule>(
  * @since 0.1.0
  */
 export const choose = <A>(
-  tied: Arr.NonEmptyReadonlyArray<A>,
+  tied: Array.NonEmptyReadonlyArray<A>,
   context: TieContext,
 ): Effect.Effect<A, TieUnresolved> =>
   tied.length === 1
@@ -274,19 +274,19 @@ export const draw = <A>(
   },
 ): Effect.Effect<ReadonlyArray<A>, TieUnresolved> => {
   const { amount, context, size = () => 1 } = options;
-  if (amount <= 0 || !Arr.isReadonlyArrayNonEmpty(tied)) {
+  if (amount <= 0 || !Array.isReadonlyArrayNonEmpty(tied)) {
     return Effect.succeed([]);
   }
-  if (tied.length === 1 || Arr.reduce(tied, 0, (sum, value) => sum + size(value)) <= amount) {
+  if (tied.length === 1 || Array.reduce(tied, 0, (sum, value) => sum + size(value)) <= amount) {
     return Effect.succeed(tied);
   }
   const untilFilled = (ordered: ReadonlyArray<A>) => {
-    const [, left] = Arr.mapAccum(ordered, amount, (before, value) => [
+    const [, left] = Array.mapAccum(ordered, amount, (before, value) => [
       before - size(value),
       before,
     ]);
-    return Arr.map(
-      Arr.takeWhile(Arr.zip(ordered, left), ([, before]) => before > 0),
+    return Array.map(
+      Array.takeWhile(Array.zip(ordered, left), ([, before]) => before > 0),
       ([value]) => value,
     );
   };
@@ -295,13 +295,13 @@ export const draw = <A>(
     left: number,
     drawn: ReadonlyArray<A>,
   ): Effect.Effect<ReadonlyArray<A>, TieUnresolved> =>
-    left <= 0 || !Arr.isReadonlyArrayNonEmpty(pool)
+    left <= 0 || !Array.isReadonlyArrayNonEmpty(pool)
       ? Effect.succeed(drawn)
       : Effect.flatMap(choose(pool, context), (chosen) =>
           oneByOne(
-            Arr.remove(pool, pool.indexOf(chosen)),
+            Array.remove(pool, pool.indexOf(chosen)),
             left - size(chosen),
-            Arr.append(drawn, chosen),
+            Array.append(drawn, chosen),
           ),
         );
   return Effect.flatMap(TieBreak, (rule) =>

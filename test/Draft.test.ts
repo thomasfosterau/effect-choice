@@ -1,70 +1,117 @@
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { describe, expect } from "vite-plus/test";
 import { Choice, Draft } from "../src/index.ts";
 
-const X = Choice.ActorId("X");
-const Y = Choice.ActorId("Y");
-const Z = Choice.ActorId("Z");
-const players = Arr.map(Arr.range(1, 6), (n) => Choice.AlternativeId(`p${n}`));
-const player = (n: number) => Choice.AlternativeId(`p${n}`);
-const teams = (picks: ReadonlyArray<Draft.Pick>) => Arr.map(picks, (pick) => pick.team);
+const firstActorId = Choice.ActorId("X");
+const secondActorId = Choice.ActorId("Y");
+const thirdActorId = Choice.ActorId("Z");
+const players = Array.map(Array.range(1, 6), (count) => Choice.AlternativeId(`p${count}`));
+const player = (count: number) => Choice.AlternativeId(`p${count}`);
+const teams = (picks: ReadonlyArray<Draft.Pick>) => Array.map(picks, (pick) => pick.team);
 const bestAvailable = Draft.byRanking(() => players);
 const drafted = (result: Draft.Result) =>
-  Arr.map(result.selections, (s) => [s.number, s.team, s.player] as const);
+  Array.map(
+    result.selections,
+    (selection) => [selection.number, selection.team, selection.player] as const,
+  );
 
 describe("orders", () => {
   it("repeats the order every round in a linear draft", () => {
-    expect(teams(Draft.linear([X, Y, Z], 2))).toEqual([X, Y, Z, X, Y, Z]);
+    expect(teams(Draft.linear([firstActorId, secondActorId, thirdActorId], 2))).toEqual([
+      firstActorId,
+      secondActorId,
+      thirdActorId,
+      firstActorId,
+      secondActorId,
+      thirdActorId,
+    ]);
   });
 
   it("reverses the order every other round in a snake draft", () => {
-    const picks = Draft.snake([X, Y, Z], 3);
-    expect(teams(picks)).toEqual([X, Y, Z, Z, Y, X, X, Y, Z]);
-    expect(Arr.map(picks, (pick) => pick.round)).toEqual([1, 1, 1, 2, 2, 2, 3, 3, 3]);
+    const picks = Draft.snake([firstActorId, secondActorId, thirdActorId], 3);
+    expect(teams(picks)).toEqual([
+      firstActorId,
+      secondActorId,
+      thirdActorId,
+      thirdActorId,
+      secondActorId,
+      firstActorId,
+      firstActorId,
+      secondActorId,
+      thirdActorId,
+    ]);
+    expect(Array.map(picks, (pick) => pick.round)).toEqual([1, 1, 1, 2, 2, 2, 3, 3, 3]);
   });
 
   it("rounds the number of rounds down, to at least one", () => {
-    expect(teams(Draft.linear([X, Y], 1.9))).toEqual([X, Y]);
-    expect(teams(Draft.snake([X, Y], 0))).toEqual([X, Y]);
+    expect(teams(Draft.linear([firstActorId, secondActorId], 1.9))).toEqual([
+      firstActorId,
+      secondActorId,
+    ]);
+    expect(teams(Draft.snake([firstActorId, secondActorId], 0))).toEqual([
+      firstActorId,
+      secondActorId,
+    ]);
   });
 
   it("inserts picks before an index, or at the end past it", () => {
-    const extra: Draft.Pick = { round: 1, originalTeam: Z, team: Z, kind: "Priority" };
-    expect(teams(Draft.insert(Draft.linear([X, Y], 1), 1, [extra]))).toEqual([X, Z, Y]);
-    expect(teams(Draft.insert(Draft.linear([X, Y], 1), 9, [extra]))).toEqual([X, Y, Z]);
+    const extra: Draft.Pick = {
+      round: 1,
+      originalTeam: thirdActorId,
+      team: thirdActorId,
+      kind: "Priority",
+    };
+    expect(teams(Draft.insert(Draft.linear([firstActorId, secondActorId], 1), 1, [extra]))).toEqual(
+      [firstActorId, thirdActorId, secondActorId],
+    );
+    expect(teams(Draft.insert(Draft.linear([firstActorId, secondActorId], 1), 9, [extra]))).toEqual(
+      [firstActorId, secondActorId, thirdActorId],
+    );
   });
 
   it.effect("trades a pick, which keeps its place and its original team", () =>
     Effect.gen(function* () {
       const picks = yield* Draft.trade(
-        Draft.snake([X, Y, Z], 2),
-        (pick) => pick.round === 2 && pick.originalTeam === X,
-        Z,
+        Draft.snake([firstActorId, secondActorId, thirdActorId], 2),
+        (pick) => pick.round === 2 && pick.originalTeam === firstActorId,
+        thirdActorId,
       );
-      expect(teams(picks)).toEqual([X, Y, Z, Z, Y, Z]);
-      expect(picks[5]?.originalTeam).toBe(X);
-      const missing = yield* Effect.flip(Draft.trade(picks, (pick) => pick.round === 3, Z));
-      expect(missing.reason).toEqual({ _tag: "NoSuchPick", team: Z });
+      expect(teams(picks)).toEqual([
+        firstActorId,
+        secondActorId,
+        thirdActorId,
+        thirdActorId,
+        secondActorId,
+        thirdActorId,
+      ]);
+      expect(picks[5]?.originalTeam).toBe(firstActorId);
+      const missing = yield* Effect.flip(
+        Draft.trade(picks, (pick) => pick.round === 3, thirdActorId),
+      );
+      expect(missing.reason).toEqual({ _tag: "NoSuchPick", team: thirdActorId });
     }),
   );
 });
 
 describe("run", () => {
-  const draft: Draft.Draft = { picks: Draft.snake([X, Y, Z], 2), players };
+  const draft: Draft.Draft = {
+    picks: Draft.snake([firstActorId, secondActorId, thirdActorId], 2),
+    players,
+  };
 
   it.effect("asks each pick's team in turn", () =>
     Effect.gen(function* () {
       const result = yield* Draft.run(draft, bestAvailable);
       expect(drafted(result)).toEqual([
-        [1, X, player(1)],
-        [2, Y, player(2)],
-        [3, Z, player(3)],
-        [4, Z, player(4)],
-        [5, Y, player(5)],
-        [6, X, player(6)],
+        [1, firstActorId, player(1)],
+        [2, secondActorId, player(2)],
+        [3, thirdActorId, player(3)],
+        [4, thirdActorId, player(4)],
+        [5, secondActorId, player(5)],
+        [6, firstActorId, player(6)],
       ]);
       expect(result.undrafted).toEqual([]);
     }),
@@ -72,20 +119,25 @@ describe("run", () => {
 
   it.effect("stops when the players run out, and forfeits a passing team's picks", () =>
     Effect.gen(function* () {
-      const short = yield* Draft.run({ ...draft, players: Arr.take(players, 4) }, bestAvailable);
+      const short = yield* Draft.run({ ...draft, players: Array.take(players, 4) }, bestAvailable);
       expect(short.selections).toHaveLength(4);
       const passing = yield* Draft.run(
         draft,
-        Draft.byRanking((team) => (team === Y ? [] : players)),
+        Draft.byRanking((team) => (team === secondActorId ? [] : players)),
       );
-      expect(Arr.map(passing.selections, (s) => s.team)).toEqual([X, Z, Z, X]);
+      expect(Array.map(passing.selections, (selection) => selection.team)).toEqual([
+        firstActorId,
+        thirdActorId,
+        thirdActorId,
+        firstActorId,
+      ]);
       expect(passing.undrafted).toEqual([player(5), player(6)]);
     }),
   );
 
   const claimed: Draft.Draft = {
     ...draft,
-    claims: [{ player: player(1), team: Z, kind: "Academy" }],
+    claims: [{ player: player(1), team: thirdActorId, kind: "Academy" }],
   };
 
   it.effect("lets a claiming team match a bid for free", () =>
@@ -95,11 +147,18 @@ describe("run", () => {
       expect(result.selections[0]).toEqual({
         number: 1,
         round: 1,
-        team: Z,
+        team: thirdActorId,
         player: player(1),
-        matchedBidBy: Option.some(X),
+        matchedBidBy: Option.some(firstActorId),
       });
-      expect(Arr.map(result.selections, (s) => s.team)).toEqual([Z, X, Y, Z, Z, Y]);
+      expect(Array.map(result.selections, (selection) => selection.team)).toEqual([
+        thirdActorId,
+        firstActorId,
+        secondActorId,
+        thirdActorId,
+        thirdActorId,
+        secondActorId,
+      ]);
       expect(result.payments[0]?.cost).toBe(0);
     }),
   );
@@ -111,7 +170,14 @@ describe("run", () => {
         bestAvailable,
       );
       // Z's first own pick, then numbered 4, goes.
-      expect(Arr.map(result.selections, (s) => s.team)).toEqual([Z, X, Y, Z, Y, X]);
+      expect(Array.map(result.selections, (selection) => selection.team)).toEqual([
+        thirdActorId,
+        firstActorId,
+        secondActorId,
+        thirdActorId,
+        secondActorId,
+        firstActorId,
+      ]);
       expect(result.payments[0]).toMatchObject({ surrendered: [4], deficit: 0 });
     }),
   );
@@ -125,7 +191,7 @@ describe("run", () => {
           () => false,
         ),
       );
-      expect(drafted(result)[0]).toEqual([1, X, player(1)]);
+      expect(drafted(result)[0]).toEqual([1, firstActorId, player(1)]);
       expect(result.payments).toEqual([]);
     }),
   );
@@ -133,7 +199,7 @@ describe("run", () => {
   it.effect("pays a points bill with later picks, sliding the last one back", () =>
     Effect.gen(function* () {
       // Picks are worth 60, 50, ..., 10 points; matching pick 1 costs 60.
-      const matching = Draft.matchWithPoints({ points: (n) => Math.max(0, 70 - 10 * n) });
+      const matching = Draft.matchWithPoints({ points: (count) => Math.max(0, 70 - 10 * count) });
       const result = yield* Draft.run({ ...claimed, matching }, bestAvailable);
       // Z's picks after the match are 4 (30 points) and 5 (20): both go, and
       // 10 points are still owed once they run out.
@@ -143,7 +209,7 @@ describe("run", () => {
         {
           ...claimed,
           matching: Draft.matchWithPoints({
-            points: (n) => Math.max(0, 70 - 10 * n),
+            points: (count) => Math.max(0, 70 - 10 * count),
             discount: 0.5,
           }),
         },
@@ -162,7 +228,7 @@ describe("run", () => {
         ),
       );
       expect(unavailable).toMatchObject({
-        team: X,
+        team: firstActorId,
         reason: { _tag: "PlayerUnavailable", player: "nobody" },
       });
       const noBid = yield* Effect.flip(
@@ -173,19 +239,23 @@ describe("run", () => {
       const pending = yield* Effect.flip(
         Draft.run(claimed, (turn) =>
           Effect.succeed(
-            turn.actor === X ? Draft.Response.Select({ player: player(1) }) : Draft.Response.Pass(),
+            turn.actor === firstActorId
+              ? Draft.Response.Select({ player: player(1) })
+              : Draft.Response.Pass(),
           ),
         ),
       );
       expect(pending).toMatchObject({
-        team: Z,
+        team: thirdActorId,
         reason: { _tag: "BidPending", player: player(1) },
       });
       const notInPool = yield* Effect.flip(
         Draft.run(
           {
             ...draft,
-            claims: [{ player: Choice.AlternativeId("nobody"), team: Z, kind: "Academy" }],
+            claims: [
+              { player: Choice.AlternativeId("nobody"), team: thirdActorId, kind: "Academy" },
+            ],
           },
           bestAvailable,
         ),
@@ -196,8 +266,8 @@ describe("run", () => {
           {
             ...draft,
             claims: [
-              { player: player(1), team: Z, kind: "Academy" },
-              { player: player(1), team: Y, kind: "Academy" },
+              { player: player(1), team: thirdActorId, kind: "Academy" },
+              { player: player(1), team: secondActorId, kind: "Academy" },
             ],
           },
           bestAvailable,
@@ -211,11 +281,11 @@ describe("run", () => {
 describe("errors", () => {
   it("say in words what is wrong", () => {
     const drafts: ReadonlyArray<Draft.InvalidDraftReason> = [
-      { _tag: "NoSuchPick", team: X },
+      { _tag: "NoSuchPick", team: firstActorId },
       { _tag: "UnknownPlayer", player: player(9) },
       { _tag: "DuplicateClaim", player: player(1) },
     ];
-    expect(Arr.map(drafts, (reason) => new Draft.InvalidDraft({ reason }).message)).toEqual([
+    expect(Array.map(drafts, (reason) => new Draft.InvalidDraft({ reason }).message)).toEqual([
       "no such pick to trade to X",
       "claimed player p9 is not in the pool",
       "player p1 is claimed twice",
@@ -226,7 +296,10 @@ describe("errors", () => {
       { _tag: "NoBid" },
     ];
     expect(
-      Arr.map(answers, (reason) => new Draft.InvalidResponse({ team: X, reason }).message),
+      Array.map(
+        answers,
+        (reason) => new Draft.InvalidResponse({ team: firstActorId, reason }).message,
+      ),
     ).toEqual([
       "team X: player p1 is not available",
       "team X: a bid on claimed player p1 awaits a match or decline",

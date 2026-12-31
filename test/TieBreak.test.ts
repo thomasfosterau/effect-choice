@@ -1,9 +1,9 @@
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Random from "effect/Random";
-import * as R from "effect/Record";
+import * as Record from "effect/Record";
 import { describe, expect } from "vite-plus/test";
 import { TieBreak } from "../src/index.ts";
 
@@ -22,7 +22,7 @@ describe("TieUnresolved", () => {
       { _tag: "EnglishAllOut", price: 80 },
     ];
     expect(
-      Arr.map(
+      Array.map(
         contexts,
         (about) => new TieBreak.TieUnresolved({ context: about, tied: [] }).message,
       ),
@@ -53,8 +53,8 @@ describe("choose", () => {
     Effect.gen(function* () {
       const draw = TieBreak.choose(["a", "b", "c", "d"], context).pipe(Random.withSeed(1));
       // 64 draws of one value have a chance of 4^-63.
-      const drawn = yield* Effect.forEach(Arr.range(1, 64), () => draw, { concurrency: 1 });
-      expect(Arr.dedupe(drawn).length).toBeGreaterThan(1);
+      const drawn = yield* Effect.forEach(Array.range(1, 64), () => draw, { concurrency: 1 });
+      expect(Array.dedupe(drawn).length).toBeGreaterThan(1);
       // Zero bytes always draw the first value.
       const zeros = yield* draw.pipe(
         Effect.provideService(
@@ -82,7 +82,7 @@ describe("choose", () => {
         { concurrency: 1 },
       );
       expect(once).toEqual(again);
-      expect(Arr.dedupe(once).length).toBeGreaterThan(1);
+      expect(Array.dedupe(once).length).toBeGreaterThan(1);
     }),
   );
 
@@ -122,7 +122,7 @@ describe("draw", () => {
 
   it.effect("stops once the amount is used up, with or without an order", () =>
     Effect.gen(function* () {
-      const sizes = TieBreak.draw([3, 1, 2, 5], { amount: 5, context, size: (n) => n });
+      const sizes = TieBreak.draw([3, 1, 2, 5], { amount: 5, context, size: (count) => count });
       const drawn = yield* Effect.forEach(
         [TieBreak.first, { choose }],
         (rule) => Effect.provideService(sizes, TieBreak.TieBreak, rule),
@@ -148,17 +148,17 @@ describe("draw", () => {
   it.effect("draws every pair about equally often by lot", () =>
     Effect.gen(function* () {
       const pairs = yield* Effect.forEach(
-        Arr.range(1, 6000),
+        Array.range(1, 6000),
         () => TieBreak.draw(people, { amount: 2, context }),
         { concurrency: 1 },
       );
-      const counts = Arr.map(
-        R.values(Arr.groupBy(pairs, (pair) => pair.join(""))),
+      const counts = Array.map(
+        Record.values(Array.groupBy(pairs, (pair) => pair.join(""))),
         (group) => group.length,
       );
       // Twelve ordered pairs, 500 each on average with a standard deviation of 21.
       expect(counts).toHaveLength(12);
-      Arr.forEach(counts, (count) => {
+      Array.forEach(counts, (count) => {
         expect(Math.abs(count - 500)).toBeLessThan(150);
       });
     }).pipe(Effect.provideService(TieBreak.TieBreak, TieBreak.seededLot), Random.withSeed(1)),

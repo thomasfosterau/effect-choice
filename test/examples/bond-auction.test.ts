@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import * as Arr from "effect/Array";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -61,7 +61,9 @@ describe("allocate", () => {
   it.effect("fills from the lowest yield and shares the cut-off pro rata", () =>
     Effect.gen(function* () {
       const { auction, allocations } = yield* BondAuction.allocate(tender, bids);
-      expect(Arr.map(allocations, (a) => a.allocated)).toEqual([400, 300, 150, 150, 0]);
+      expect(Array.map(allocations, (allocation) => allocation.allocated)).toEqual([
+        400, 300, 150, 150, 0,
+      ]);
       expect(auction.coverage).toBe(1.9);
       expect(auction.marginalPrice).toEqual(Option.some(4.15));
       expect(auction.allocatedAtMargin).toEqual(Option.some(30));
@@ -84,8 +86,10 @@ describe("allocate", () => {
   it.effect("prices every bid at the cut-off under uniform pricing", () =>
     Effect.gen(function* () {
       const { allocations } = yield* BondAuction.allocate({ ...tender, pricing: "uniform" }, bids);
-      const successful = Arr.filter(allocations, (a) => a.allocated > 0);
-      expect(Arr.dedupe(Arr.map(successful, (a) => a.price))).toEqual([Option.some(101.132)]);
+      const successful = Array.filter(allocations, (allocation) => allocation.allocated > 0);
+      expect(Array.dedupe(Array.map(successful, (allocation) => allocation.price))).toEqual([
+        Option.some(101.132),
+      ]);
     }),
   );
 
