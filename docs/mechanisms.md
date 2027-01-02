@@ -13,7 +13,7 @@ A tie that a mechanism's own rules can't settle goes to the `TieBreak` rule in c
 | `first`     | Taking the first in the order the mechanism found them.                                                                                  |
 | `refuse`    | Failing with `TieUnresolved`, whose `context` says what the tie is about and whose `tied` lists what is tied.                            |
 
-A rule of your own needs only `choose`, which picks one of the tied values. Give it an `order` as well, which puts them all in order at once, if it has to draw many from a very large tie. A mechanism of your own settles a tie with `TieBreak.choose`, or `TieBreak.draw` to take several.
+A rule of your own needs only `choose`, which picks one of the tied values. Give it an `order` as well, which puts them all in order at once, if it has to draw many from a very large tie. A mechanism of your own settles a tie with `TieBreak.choose`, `TieBreak.draw` to take several, or `TieBreak.highest` to take those with the highest scores.
 
 Every `Invalid*` error has a tagged `reason`, so `Effect.catchReason("InvalidElection", "InvalidSeats", …)` handles one kind of mistake, and a `message` that puts it in words.
 
@@ -41,6 +41,52 @@ Voters' ballots list candidates in order of preference. Preferences count up to 
 | Ties           | Decided by the most recent count at which the tied candidates' totals differed, then by the `TieBreak` rule. The same goes for a tie for the last vacancy when a low quota lets more candidates reach it than there are vacancies.                                                        |
 
 Scoring methods send ties straight to the `TieBreak` rule.
+
+## Weighted ballots (`Tally`)
+
+`Vote` counts as electoral law does: whole votes, exact fractions, and a record of every paper. `Tally` is for counting a great many ballots quickly when that isn't needed, as in a poll, a simulation or a forecast. A ballot stands for any amount of votes, candidates are positions from 0, and votes are floating-point numbers. The same ballots in the same order always give exactly the same result.
+
+| Method          | Rule                                                                                                                                                                                                                                      |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `plurality`     | The `seats` candidates with the most first preferences.                                                                                                                                                                                   |
+| `approval`      | The `seats` candidates with the most approvals.                                                                                                                                                                                           |
+| `borda`         | With `n` candidates, `n - 1` points for a first preference, `n - 2` for a second, and so on.                                                                                                                                              |
+| `twoRound`      | One seat. More than half of the first round wins it; otherwise the top two go to a second round, on the same ballots or on ones of their own.                                                                                             |
+| `instantRunoff` | One seat. The lowest candidate is excluded until one has more than half of the votes still in the count.                                                                                                                                  |
+| `stv`           | Everyone at the quota is elected, and their surpluses move together, each ballot at its value times surplus over votes (weighted inclusive Gregory). Otherwise the lowest is excluded. When no more are left than seats, all are elected. |
+
+| Rule            | Options                                                                                                                                                                     |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `quota` (`stv`) | `droopQuota` (the default), a billionth of the vote over the exact `votes / (seats + 1)`; `hareQuota`, `votes / seats`; or your own function.                               |
+| `lookBack`      | How many earlier rounds decide which of the tied lowest candidates goes, before the `TieBreak` rule. Every round by default; `0` sends a tie straight to the rule.          |
+| Checked ballots | A weight that is negative or not finite, an unknown candidate or one named twice fails with `InvalidCount`. Unlike in `Vote`, nothing is informal. A short ballot runs out. |
+
+Every other tie goes straight to the `TieBreak` rule.
+
+## Sharing seats (`Apportionment`)
+
+Parties are positions in an array, their votes are any numbers from 0 up, and a party without votes never gets a seat by its share. Ties go to the `TieBreak` rule.
+
+| Method                | Rule                                                                                                                          |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `dHondt`              | Highest averages with divisors 1, 2, 3 and so on.                                                                             |
+| `sainteLague`         | Highest averages with divisors 1, 3, 5 and so on.                                                                             |
+| `modifiedSainteLague` | The same, with a first divisor of 1.4.                                                                                        |
+| `hare`                | Largest remainders with a quota of `votes / seats`.                                                                           |
+| `droop`               | Largest remainders with a quota of `votes / (seats + 1)`, not rounded. A seat too many goes back from the smallest remainder. |
+| `highestAverages`     | Your own divisors.                                                                                                            |
+| `largestRemainders`   | Your own quota.                                                                                                               |
+
+`mixedMember` adds list seats to the seats won in districts. Thresholds are yours to decide: say which parties are `eligible`.
+
+| `tiers`         | Rule                                                                                                                                                                                                                           |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Parallel`      | The list seats are shared on list votes alone.                                                                                                                                                                                 |
+| `KeepOverhang`  | Each party gets its share of the whole house, or the districts it won if that is more. Overhang seats make the house larger.                                                                                                   |
+| `LevelOverhang` | The house first grows a seat at a time until every party's share covers its districts, or until it is `largestHouse` times its first size (default 3). Whatever overhang is left then is kept.                                 |
+| Outside parties | In both compensating rules, districts won by a party that isn't eligible come off the top before the rest is shared. Under `LevelOverhang` so do those of a party without list votes, which no house is large enough to level. |
+
+Seats are shared across the whole house: regional lists, and seats that stay with a region, are not modelled.
 
 ## Auctions (`Auction`)
 

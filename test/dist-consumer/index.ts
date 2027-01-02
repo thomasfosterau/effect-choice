@@ -15,7 +15,15 @@ import type * as Option from "effect/Option";
 // The public name, resolved through package.json `exports` (a self-reference:
 // the nearest package.json is the package's own), so this reaches
 // `dist/index.d.ts` exactly as an installed copy would.
-import { Auction, Choice, Draft, TieBreak, Vote } from "@thomasfosterau/effect-choice";
+import {
+  Apportionment,
+  Auction,
+  Choice,
+  Draft,
+  Tally,
+  TieBreak,
+  Vote,
+} from "@thomasfosterau/effect-choice";
 import * as VoteSubpath from "@thomasfosterau/effect-choice/Vote";
 
 /** `true` only when `A` and `B` are mutually assignable, invariantly. */
@@ -46,6 +54,21 @@ assert<
 const fptp: Vote.Method = Vote.firstPastThePost;
 // @ts-expect-error -- an approval ballot is a set, so approval is not a method for rankings.
 const approval: Vote.Method = Vote.approval;
+assert<
+  Equals<
+    ReturnType<typeof Tally.stv>,
+    Effect.Effect<Tally.StvResult, Tally.InvalidCount | TieBreak.TieUnresolved>
+  >
+>();
+assert<
+  Equals<
+    ReturnType<typeof Apportionment.dHondt>,
+    Effect.Effect<
+      ReadonlyArray<number>,
+      Apportionment.InvalidApportionment | TieBreak.TieUnresolved
+    >
+  >
+>();
 assert<
   Equals<
     ReturnType<typeof Auction.run>,

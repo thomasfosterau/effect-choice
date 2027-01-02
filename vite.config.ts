@@ -211,9 +211,18 @@ export default defineConfig({
       // The errors that report an invalid number carry it as it was given,
       // which may be `NaN` or infinite.
       {
-        files: ["src/Auction.ts", "src/Vote.ts"],
+        files: ["src/Apportionment.ts", "src/Auction.ts", "src/Tally.ts", "src/Vote.ts"],
         rules: {
           "effecttsgo/schema-number": "off",
+        },
+      },
+      // These count hundreds of thousands of ballots, or share out a house
+      // seat by seat hundreds of times over, for which a combinator's
+      // allocations and an Effect per step cost too much.
+      {
+        files: ["src/Apportionment.ts", "src/Tally.ts"],
+        rules: {
+          "effect/imperative-loops": "off",
         },
       },
       {

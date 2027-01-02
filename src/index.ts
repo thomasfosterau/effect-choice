@@ -10,6 +10,10 @@
  * - **`Vote`**: elections: first past the post, the single non-transferable
  *   vote, approval and Borda counts, instant runoff and the single
  *   transferable vote under configurable rules.
+ * - **`Tally`**: fast counts of weighted ballots: plurality, approval, Borda,
+ *   two rounds, instant runoff and the single transferable vote.
+ * - **`Apportionment`**: sharing seats in proportion to votes, and the list
+ *   tier of a mixed-member election.
  * - **`Auction`**: sealed-bid auctions (first-price, second-price,
  *   discriminatory, uniform) and clock auctions (Dutch and English).
  * - **`Draft`**: linear and snake drafts with inserted and traded picks, and
@@ -38,6 +42,20 @@ export * as TieBreak from "./TieBreak.ts";
  * @since 0.1.0
  */
 export * as Vote from "./Vote.ts";
+
+/**
+ * Counts of weighted ballots.
+ *
+ * @since 0.2.0
+ */
+export * as Tally from "./Tally.ts";
+
+/**
+ * Sharing seats in proportion to votes.
+ *
+ * @since 0.2.0
+ */
+export * as Apportionment from "./Apportionment.ts";
 
 /**
  * Auctions.

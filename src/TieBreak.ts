@@ -20,6 +20,7 @@ import * as WebCrypto from "effect/crypto/WebCrypto";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 
@@ -309,4 +310,53 @@ export const draw = <A>(
       ? oneByOne(tied, amount, [])
       : Effect.map(rule.order(tied, context), untilFilled),
   );
+};
+
+/**
+ * Takes the `amount` values with the highest scores, highest first. Values
+ * with the same score keep the order they came in, and the active
+ * {@link TieBreak} is asked only when they tie for the last places.
+ *
+ * @example
+ * ```ts
+ * import { TieBreak } from "@thomasfosterau/effect-choice";
+ *
+ * // The tie rule picks Bea or Cal to join Ada.
+ * const winners = TieBreak.highest(["ada", "bea", "cal"], {
+ *   amount: 2,
+ *   score: (name) => (name === "ada" ? 9 : 7),
+ *   context: { _tag: "Seat", method: "a show of hands" },
+ * });
+ * ```
+ *
+ * @since 0.2.0
+ */
+export const highest = <A>(
+  values: ReadonlyArray<A>,
+  options: {
+    /** How many values to take. */
+    readonly amount: number;
+    /** A value's score. */
+    readonly score: (value: A) => number;
+    /** What a tie for the last places is about. */
+    readonly context: TieContext;
+  },
+): Effect.Effect<ReadonlyArray<A>, TieUnresolved> => {
+  const { amount, context, score } = options;
+  const valueOf = (entry: { readonly value: A }) => entry.value;
+  const descending = Array.sort(
+    Array.map(values, (value) => ({ value, score: score(value) })),
+    Order.flip(Order.mapInput(Order.Number, (entry: { readonly score: number }) => entry.score)),
+  );
+  return Option.match(Array.get(descending, Math.min(amount, descending.length) - 1), {
+    onNone: () => Effect.succeed([]),
+    onSome: (last) => {
+      const above = Array.takeWhile(descending, (entry) => entry.score > last.score);
+      const level = Array.filter(descending, (entry) => entry.score === last.score);
+      return Effect.map(
+        draw(Array.map(level, valueOf), { amount: amount - above.length, context }),
+        (drawn) => [...Array.map(above, valueOf), ...drawn],
+      );
+    },
+  });
 };

@@ -55,6 +55,14 @@
       "types": "./dist/Vote.d.ts",
       "import": "./dist/Vote.js"
     },
+    "./Tally": {
+      "types": "./dist/Tally.d.ts",
+      "import": "./dist/Tally.js"
+    },
+    "./Apportionment": {
+      "types": "./dist/Apportionment.d.ts",
+      "import": "./dist/Apportionment.js"
+    },
     "./Auction": {
       "types": "./dist/Auction.d.ts",
       "import": "./dist/Auction.js"
