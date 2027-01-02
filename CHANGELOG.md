@@ -1,5 +1,21 @@
 # @thomasfosterau/effect-choice
 
+## 0.2.0
+
+### Minor Changes
+
+- [#39](https://github.com/thomasfosterau/effect-choice/pull/39) [`cdcd5e7`](https://github.com/thomasfosterau/effect-choice/commit/cdcd5e77d46cd56a0f0e7abf62b09fc7ab226eb8) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - Add `Tally`, `Apportionment` and `TieBreak.highest`.
+
+  - `Tally` counts weighted ballots quickly, for polls and simulations: plurality, approval, Borda, two rounds, instant runoff and the single transferable vote.
+  - `Apportionment` shares seats among parties by D'Hondt, Sainte-Laguë, modified Sainte-Laguë, Hare, Droop or a method of your own, and fills the list tier of a mixed-member house, with overhang kept or levelled.
+  - `TieBreak.highest` takes the values with the highest scores, and asks the tie rule only when the last places are tied.
+
+  Nothing that was there before changes.
+
+### Patch Changes
+
+- [#37](https://github.com/thomasfosterau/effect-choice/pull/37) [`547f0d7`](https://github.com/thomasfosterau/effect-choice/commit/547f0d7bad171aca7022e11ec1116e47c3d2c2a8) Thanks [@thomasfosterau](https://github.com/thomasfosterau)! - Spell out the one-letter parameter names in the declarations and doc comments, so an editor shows what each argument is. Behaviour is unchanged.
+
 ## 0.1.0
 
 ### Minor Changes
