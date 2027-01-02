@@ -11,7 +11,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { describe, expect } from "vite-plus/test";
-import { Auction, Choice, TieBreak, Vote } from "../src/index.ts";
+import { Apportionment, Auction, Choice, Tally, TieBreak, Vote } from "../src/index.ts";
 
 const integer = (minimum: number, maximum: number) =>
   Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum, maximum })));
@@ -290,6 +290,103 @@ describe("sealed-bid auctions", () => {
               const atMargin = bid.price === clearing;
               expect(got).toBe(atMargin ? got : isBetter(bid.price) ? bid.quantity : 0);
               expect(price).toEqual(got > 0 ? Option.some(clearing) : Option.none());
+            });
+          }),
+        { concurrency: 1, discard: true },
+      ).pipe(settledBy(TieBreak.first)),
+  );
+});
+
+// --- Weighted ballots --------------------------------------------------------
+
+type Bundle = readonly [weight: number, votes: Vote.Ballot];
+/** Distinct ballots, each cast by a whole number of voters, at least one of whom votes. */
+const bundles = Arbitrary.map(
+  Arbitrary.array(Arbitrary.all([integer(1, 4), ballot]), { maxLength: 15 }),
+  (some): ReadonlyArray<Bundle> => [[1, [favourite]], ...some],
+);
+
+describe("weighted ballots", () => {
+  it.effect.prop(
+    "agreement: a ballot of weight n counts as n ballots do in Vote",
+    { bundles, seats },
+    (_) =>
+      Effect.gen(function* () {
+        const weighted = Array.map(_.bundles, ([weight, votes]) => ({
+          weight,
+          ranking: Array.map(votes, (id) => ids.indexOf(id)),
+        }));
+        const papers = Array.flatMap(_.bundles, ([weight, votes]) =>
+          Array.makeBy(weight, () => votes),
+        );
+        const named = (result: Tally.Result) =>
+          Array.map(result.elected, (position) => ids[position]);
+        const forSeats = { candidates: ids.length, seats: _.seats };
+        const election = { candidates, seats: _.seats };
+        expect(named(yield* Tally.plurality(forSeats, weighted))).toEqual(
+          (yield* Vote.plurality(election, papers)).elected,
+        );
+        expect(named(yield* Tally.borda(forSeats, weighted))).toEqual(
+          (yield* Vote.borda(election, papers)).elected,
+        );
+        expect(named(yield* Tally.instantRunoff(ids.length, weighted))).toEqual(
+          (yield* Vote.instantRunoff()({ candidates, seats: 1 }, papers)).elected,
+        );
+      }).pipe(settledBy(TieBreak.first)),
+  );
+
+  it.effect.prop(
+    "fullness: every seat of a transferable vote is filled once",
+    { bundles, seats },
+    (_) =>
+      Effect.gen(function* () {
+        const weighted = Array.map(_.bundles, ([weight, votes]) => ({
+          weight: weight / 3,
+          ranking: Array.map(votes, (id) => ids.indexOf(id)),
+        }));
+        const result = yield* Tally.stv({ candidates: ids.length, seats: _.seats }, weighted);
+        expect(Array.dedupe(result.elected)).toHaveLength(_.seats);
+        const cast = sum(Array.map(weighted, ({ weight }) => weight));
+        Array.forEach(result.rounds, (votes) => {
+          expect(sum(votes)).toBeLessThanOrEqual(cast + 1e-9);
+        });
+      }).pipe(settledBy(TieBreak.first)),
+  );
+});
+
+// --- Apportionment -----------------------------------------------------------
+
+describe("apportionment", () => {
+  const apportionments = [
+    Apportionment.dHondt,
+    Apportionment.sainteLague,
+    Apportionment.modifiedSainteLague,
+    Apportionment.hare,
+    Apportionment.droop,
+  ];
+
+  it.effect.prop(
+    "fairness: every seat is given, and more votes never mean fewer seats",
+    {
+      votes: Arbitrary.array(integer(0, 50), { minLength: 1, maxLength: 6 }),
+      seats: integer(0, 30),
+    },
+    (_) =>
+      Effect.forEach(
+        apportionments,
+        (method) =>
+          Effect.gen(function* () {
+            const shares = yield* method(_.votes, _.seats);
+            expect(sum(shares)).toBe(sum(_.votes) === 0 ? 0 : _.seats);
+            const byVotes = Array.sort(
+              Array.zip(_.votes, shares),
+              Order.combine(
+                Order.mapInput(Order.Number, ([votes]: readonly [number, number]) => votes),
+                Order.mapInput(Order.Number, ([, share]: readonly [number, number]) => share),
+              ),
+            );
+            Array.forEach(Array.zip(byVotes, Array.drop(byVotes, 1)), ([fewer, more]) => {
+              expect(more[0] === fewer[0] || more[1] >= fewer[1]).toBe(true);
             });
           }),
         { concurrency: 1, discard: true },

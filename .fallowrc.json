@@ -16,6 +16,8 @@
       { "name": "choice", "patterns": ["src/Choice.ts"] },
       { "name": "tiebreak", "patterns": ["src/TieBreak.ts"] },
       { "name": "vote", "patterns": ["src/Vote.ts"] },
+      { "name": "tally", "patterns": ["src/Tally.ts"] },
+      { "name": "apportionment", "patterns": ["src/Apportionment.ts"] },
       { "name": "auction", "patterns": ["src/Auction.ts"] },
       { "name": "draft", "patterns": ["src/Draft.ts"] }
     ],
@@ -23,6 +25,8 @@
       { "from": "choice", "allow": [] },
       { "from": "tiebreak", "allow": [] },
       { "from": "vote", "allow": ["choice", "tiebreak"] },
+      { "from": "tally", "allow": ["choice", "tiebreak"] },
+      { "from": "apportionment", "allow": ["choice", "tiebreak"] },
       { "from": "auction", "allow": ["choice", "tiebreak"] },
       { "from": "draft", "allow": ["choice", "tiebreak"] }
     ]

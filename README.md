@@ -67,13 +67,15 @@ const program = Effect.all([stv, irv, fptp, dutch, draft]).pipe(
 
 Every namespace is exported from the package root and from its own subpath (`@thomasfosterau/effect-choice/Vote`), and each tree-shakes independently.
 
-| Namespace  | For                                                                                                                                                                                  |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Choice`   | Actors, alternatives, sealed mechanisms, sequential protocols and the agents that answer them.                                                                                       |
-| `TieBreak` | The tie rule a mechanism falls back on: lot (secure, the default), seeded lot, first or refuse.                                                                                      |
-| `Vote`     | First past the post, plurality (SNTV), approval, Borda, instant runoff, and STV with a choice of quota, surplus transfer (last bundle, inclusive, weighted inclusive) and exclusion. |
-| `Auction`  | Sealed-bid multi-unit auctions (pay-as-bid, uniform, first-rejected or Vickrey; reserves; pro rata or by lot at the margin) and Dutch and English clock auctions.                    |
-| `Draft`    | Linear and snake drafts, inserted and traded picks, and claims on players matched for free, by forfeit or for draft points.                                                          |
+| Namespace       | For                                                                                                                                                                                  |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Choice`        | Actors, alternatives, sealed mechanisms, sequential protocols and the agents that answer them.                                                                                       |
+| `TieBreak`      | The tie rule a mechanism falls back on: lot (secure, the default), seeded lot, first or refuse.                                                                                      |
+| `Vote`          | First past the post, plurality (SNTV), approval, Borda, instant runoff, and STV with a choice of quota, surplus transfer (last bundle, inclusive, weighted inclusive) and exclusion. |
+| `Tally`         | Fast counts of weighted ballots, for polls and simulations: plurality, approval, Borda, two rounds, instant runoff and STV.                                                          |
+| `Apportionment` | Sharing seats in proportion to votes (D'Hondt, Sainte-Laguë, Hare, Droop or your own) and mixed-member houses, with overhang kept or levelled.                                       |
+| `Auction`       | Sealed-bid multi-unit auctions (pay-as-bid, uniform, first-rejected or Vickrey; reserves; pro rata or by lot at the margin) and Dutch and English clock auctions.                    |
+| `Draft`         | Linear and snake drafts, inserted and traded picks, and claims on players matched for free, by forfeit or for draft points.                                                          |
 
 ## Examples
 

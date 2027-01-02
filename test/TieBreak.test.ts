@@ -164,3 +164,29 @@ describe("draw", () => {
     }).pipe(Effect.provideService(TieBreak.TieBreak, TieBreak.seededLot), Random.withSeed(1)),
   );
 });
+
+describe("highest", () => {
+  const scores: Record<string, number> = { a: 5, b: 9, c: 5, d: 5 };
+  const take = (amount: number) =>
+    TieBreak.highest(["a", "b", "c", "d"], {
+      amount,
+      score: (name) => scores[name] ?? 0,
+      context,
+    });
+
+  it.effect("asks the rule only when the last places are tied", () =>
+    Effect.gen(function* () {
+      expect(yield* take(0)).toEqual([]);
+      expect(yield* take(1)).toEqual(["b"]);
+      expect(yield* take(4)).toEqual(["b", "a", "c", "d"]);
+      expect(yield* take(9)).toEqual(["b", "a", "c", "d"]);
+      expect(yield* Effect.flip(take(3))).toMatchObject({ context, tied: ["a", "c", "d"] });
+    }).pipe(Effect.provideService(TieBreak.TieBreak, TieBreak.refuse)),
+  );
+
+  it.effect("fills the last places by the rule", () =>
+    Effect.gen(function* () {
+      expect(yield* take(3)).toEqual(["b", "a", "c"]);
+    }).pipe(Effect.provideService(TieBreak.TieBreak, TieBreak.first)),
+  );
+});
